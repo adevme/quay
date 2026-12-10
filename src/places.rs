@@ -122,11 +122,7 @@ pub fn devices() -> Vec<Place> {
 }
 
 fn bookmarks_file() -> Option<PathBuf> {
-    Some(
-        dirs::config_dir()?
-            .join("quay")
-            .join("bookmarks"),
-    )
+    Some(dirs::config_dir()?.join("quay").join("bookmarks"))
 }
 
 pub fn load_bookmarks() -> Vec<PathBuf> {

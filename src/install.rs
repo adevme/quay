@@ -64,10 +64,7 @@ pub fn install() -> Result<String, String> {
         + "\n";
     write(&desktop, body.as_bytes())?;
     for (s, data) in PNGS {
-        write(
-            &icons.join(format!("{s}x{s}/apps/quay.png")),
-            data,
-        )?;
+        write(&icons.join(format!("{s}x{s}/apps/quay.png")), data)?;
     }
     write(&icons.join("scalable/apps/quay.svg"), SVG)?;
     let _ = std::process::Command::new("update-desktop-database")
@@ -111,10 +108,7 @@ fn dirs_win() -> Result<(PathBuf, PathBuf), String> {
     let local = dirs::data_local_dir().ok_or("No LocalAppData")?;
     let roaming = dirs::data_dir().ok_or("No AppData")?;
     Ok((
-        local
-            .join("Programs")
-            .join("quay")
-            .join("quay.exe"),
+        local.join("Programs").join("quay").join("quay.exe"),
         roaming.join("Microsoft\\Windows\\Start Menu\\Programs\\Quay.lnk"),
     ))
 }
@@ -144,8 +138,7 @@ fn shortcut(target: &std::path::Path, link: &std::path::Path) -> Result<(), Stri
 }
 
 #[cfg(windows)]
-const UNINSTALL_KEY: &str =
-    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\quay";
+const UNINSTALL_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\quay";
 
 #[cfg(windows)]
 fn register(exe: &std::path::Path) -> Result<(), String> {
