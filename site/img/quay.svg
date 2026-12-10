@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 420" width="1024" height="1024" role="img" aria-label="Adev File Manager">
+  <defs>
+    <linearGradient id="rear" x1="80" y1="206" x2="325" y2="100" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0758ee"/><stop offset=".33" stop-color="#008cf1"/><stop offset=".7" stop-color="#00c8e0"/><stop offset="1" stop-color="#11e6be"/>
+    </linearGradient>
+    <linearGradient id="rearRim" x1="110" y1="91" x2="113" y2="170" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b9fffc" stop-opacity=".65"/><stop offset="1" stop-color="#9afaff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sheet" x1="110" y1="150" x2="165" y2="220" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff"/><stop offset=".55" stop-color="#e0e9f6"/><stop offset="1" stop-color="#a4b9d2"/>
+    </linearGradient>
+    <linearGradient id="base" x1="137" y1="332" x2="341" y2="201" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0746df"/><stop offset=".45" stop-color="#078cf0"/><stop offset="1" stop-color="#00d9cd"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="128" y1="317" x2="356" y2="215" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0751f2"/><stop offset=".37" stop-color="#008af1"/><stop offset=".76" stop-color="#00c9e1"/><stop offset="1" stop-color="#06efcc"/>
+    </linearGradient>
+    <linearGradient id="ribbonShade" x1="234" y1="220" x2="273" y2="331" gradientUnits="userSpaceOnUse">
+      <stop offset=".65" stop-color="#0047b9" stop-opacity="0"/><stop offset="1" stop-color="#003ca2" stop-opacity=".32"/>
+    </linearGradient>
+    <linearGradient id="face" x1="134" y1="154" x2="237" y2="333" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fefeff"/><stop offset=".43" stop-color="#f1f5fc"/><stop offset=".82" stop-color="#dbe6f6"/><stop offset="1" stop-color="#bdcfe4"/>
+    </linearGradient>
+    <radialGradient id="faceLight" cx=".38" cy=".14" r=".88">
+      <stop stop-color="#fff" stop-opacity=".55"/><stop offset=".65" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#859fc5" stop-opacity=".13"/>
+    </radialGradient>
+    <linearGradient id="faceRim" x1="173" y1="143" x2="215" y2="327" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fff" stop-opacity=".95"/><stop offset=".55" stop-color="#fff" stop-opacity=".25"/><stop offset="1" stop-color="#a1b9d2" stop-opacity=".18"/>
+    </linearGradient>
+    <path id="rearShape" d="M62 272V141C62 113 82 92 111 92H159C184 92 188 123 211 123H315C339 123 351 139 351 164V272Z"/>
+    <path id="baseShape" d="M61 211Q61 185 91 185H323Q359 185 359 218V288Q359 337 309 337H110Q61 337 61 287Z"/>
+    <path id="ribbonShape" d="M61 234Q61 202 91 202H317Q359 202 359 169V259C359 285 339 300 311 312C278 325 247 337 220 337H110Q61 337 61 287Z"/>
+    <path id="faceShape" d="M61 228C61 201 77 185 103 185H179C199 185 206 143 237 143H324C347 143 359 155 359 171C359 194 343 211 320 226C273 257 180 310 137 331C126 336 116 337 108 337C80 337 61 317 61 289Z"/>
+  </defs>
+  <use href="#rearShape" fill="url(#rear)"/>
+  <path d="M64 141C64 114 83 94 111 94H159C183 94 187 125 211 125H315C335 125 347 136 349 154" fill="none" stroke="url(#rearRim)" stroke-width="2.3" stroke-linecap="round"/>
+  <use href="#baseShape" fill="url(#base)"/>
+  <path d="M61 228V195C61 170 80 154 105 154H313Q353 154 353 193V239Z" fill="url(#sheet)"/>
+  <path d="M63 195C63 172 81 156 105 156H310" fill="none" stroke="#fff" stroke-opacity=".66" stroke-width="1.5" stroke-linecap="round"/>
+  <use href="#ribbonShape" fill="url(#ribbon)"/>
+  <use href="#ribbonShape" fill="url(#ribbonShade)"/>
+  <use href="#faceShape" fill="url(#face)"/>
+  <use href="#faceShape" fill="url(#faceLight)"/>
+  <use href="#faceShape" fill="none" stroke="url(#faceRim)" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>
