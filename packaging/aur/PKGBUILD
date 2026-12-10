@@ -1,0 +1,39 @@
+pkgname=quay
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fast, light file manager"
+arch=('x86_64' 'aarch64')
+url="https://github.com/adevme/quay"
+license=('LICENSE_TBD')
+depends=('gcc-libs' 'glibc' 'hicolor-icon-theme')
+makedepends=('cargo' 'git')
+optdepends=('ffmpegthumbnailer: video thumbnails'
+            'ffmpeg: video thumbnails if ffmpegthumbnailer is missing')
+source=("$pkgname::git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd "$pkgname"
+  install -Dm755 target/release/$pkgname "$pkgdir/usr/bin/$pkgname"
+  install -Dm644 assets/$pkgname.desktop "$pkgdir/usr/share/applications/$pkgname.desktop"
+  install -Dm644 assets/$pkgname.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$pkgname.svg"
+  for s in 16 24 32 48 64 128 256 512; do
+    install -Dm644 assets/icons/$s.png "$pkgdir/usr/share/icons/hicolor/${s}x${s}/apps/$pkgname.png"
+  done
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  [ -f LICENSE ] && install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  true
+}
