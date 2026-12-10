@@ -7,6 +7,6 @@ Exec=quay %U
 Icon=quay
 Terminal=false
 StartupWMClass=quay
-Categories=System;FileTools;FileManager;Utility;
+Categories=System;FileTools;FileManager;
 MimeType=inode/directory;
 Keywords=files;folders;browser;explorer;
