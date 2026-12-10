@@ -84,3 +84,7 @@ While dragging, hold Ctrl to copy or Shift to move.
     hidden = false
 
 `scale` sizes the whole interface (0.5 to 3.0). `zoom` is the starting file size (0.75 to 2.0). `view` is `list` or `grid`.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
