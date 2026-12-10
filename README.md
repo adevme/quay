@@ -1,6 +1,9 @@
-<p align="center"><img src="assets/icons/128.png" width="96" alt=""></p>
-
-<h1 align="center">Quay</h1>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/header-dark.png">
+    <img src="docs/header-light.png" width="238" alt="Quay">
+  </picture>
+</p>
 
 <p align="center">A fast, light file manager for Linux and Windows.</p>
 
