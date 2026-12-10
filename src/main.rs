@@ -133,6 +133,18 @@ struct Props {
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+#[derive(Debug, Clone)]
+enum QuickContent {
+    Image(image::Handle),
+    Text(String),
+    Nothing,
+}
+
+struct Quick {
+    entry: Entry,
+    content: Option<QuickContent>,
+}
+
 struct OpenWith {
     path: PathBuf,
     mime: String,
@@ -168,6 +180,8 @@ struct Win {
     clash: Option<Pending>,
     props: Option<Props>,
     open_with: Option<OpenWith>,
+    quick: Option<Quick>,
+    quick_gen: u64,
     mouse: Point,
     size: Size,
     scroll_y: f32,
@@ -223,6 +237,8 @@ impl Win {
             clash: None,
             props: None,
             open_with: None,
+            quick: None,
+            quick_gen: 0,
             mouse: Point::ORIGIN,
             size: Size::new(1100.0, 700.0),
             scroll_y: 0.0,
@@ -335,16 +351,28 @@ impl Win {
         (ROW_H * self.zoom).round()
     }
 
+    fn list_icon_w(&self) -> f32 {
+        if self.zoom >= 1.5 {
+            (self.row_h() * 1.6).round()
+        } else {
+            (24.0 * self.zoom).round()
+        }
+    }
+
     fn tile_w(&self) -> f32 {
         (TILE_W * self.zoom).round()
     }
 
     fn tile_h(&self) -> f32 {
-        (TILE_H * self.zoom).round()
+        (TILE_H - 102.0 + 66.0 * self.zoom + 36.0 * self.text_z()).round()
+    }
+
+    fn text_z(&self) -> f32 {
+        self.zoom.min(1.5)
     }
 
     fn set_zoom(&mut self, step: i32) -> Task<Message> {
-        const LEVELS: [f32; 8] = [0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0];
+        const LEVELS: [f32; 10] = [0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.5, 3.0];
         let cur = LEVELS
             .iter()
             .position(|&z| (z - self.zoom).abs() < 0.01)
@@ -515,19 +543,18 @@ impl Win {
     }
 
     fn list_cols(&self) -> (bool, bool) {
-        let z = self.zoom;
         let base = self.size.width
             - SIDEBAR_W
             - 1.0
             - PAD * 2.0
             - 20.0
             - 14.0
-            - 24.0 * z
+            - self.list_icon_w()
             - 12.0 * 2.0
-            - 84.0 * z;
+            - 84.0 * self.text_z();
         let need = 260.0;
-        let with_mod = base - 150.0 * z - 12.0;
-        let with_both = with_mod - 96.0 * z - 12.0;
+        let with_mod = base - 150.0 * self.text_z() - 12.0;
+        let with_both = with_mod - 96.0 * self.text_z() - 12.0;
         if with_both >= need {
             (true, true)
         } else if with_mod >= need {
@@ -722,6 +749,8 @@ enum Msg {
     RemoveBookmark(PathBuf),
     Clash(fsops::Conflict),
     Properties,
+    Quick,
+    QuickLoaded(u64, QuickContent),
     OpenWith,
     OpenWithApp(usize),
     OpenWithAll,
@@ -748,6 +777,7 @@ struct App {
     bookmarks: Vec<PathBuf>,
     gtk_bookmarks: Vec<PathBuf>,
     thumbs: HashMap<PathBuf, Option<image::Handle>>,
+    thumb_order: std::collections::VecDeque<PathBuf>,
     counter: u64,
     ticks: u64,
 }
@@ -786,6 +816,7 @@ impl App {
             bookmarks: places::load_bookmarks(),
             gtk_bookmarks: places::gtk_bookmarks(),
             thumbs: HashMap::new(),
+            thumb_order: std::collections::VecDeque::new(),
             counter: 0,
             ticks: 0,
         };
@@ -992,6 +1023,14 @@ impl App {
                 Task::perform(thumbs::make(*e), move |h| Message::ThumbDone(p.clone(), h))
             }
             Message::ThumbDone(p, h) => {
+                if h.is_some() {
+                    self.thumb_order.push_back(p.clone());
+                    while self.thumb_order.len() > 1500 {
+                        if let Some(old) = self.thumb_order.pop_front() {
+                            self.thumbs.remove(&old);
+                        }
+                    }
+                }
                 self.thumbs.insert(p, h);
                 Task::none()
             }
@@ -1565,6 +1604,22 @@ impl App {
                 places::save_bookmarks(&self.bookmarks);
                 Task::none()
             }
+            Msg::Quick => {
+                w.menu = None;
+                if w.quick.is_some() {
+                    w.quick = None;
+                    return Task::none();
+                }
+                self.quick_load(id)
+            }
+            Msg::QuickLoaded(generation, c) => {
+                if generation == w.quick_gen
+                    && let Some(q) = &mut w.quick
+                {
+                    q.content = Some(c);
+                }
+                Task::none()
+            }
             Msg::OpenWith => {
                 w.menu = None;
                 let sel = w.selection();
@@ -1723,6 +1778,29 @@ impl App {
         }
     }
 
+    fn quick_load(&mut self, id: window::Id) -> Task<Message> {
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        let vi = w
+            .cursor
+            .filter(|&c| c < w.visible.len())
+            .or_else(|| (0..w.visible.len()).find(|&v| w.is_selected(v)));
+        let Some(vi) = vi else {
+            return Task::none();
+        };
+        let e = w.entry(vi).clone();
+        w.quick_gen += 1;
+        let generation = w.quick_gen;
+        w.quick = Some(Quick {
+            entry: e.clone(),
+            content: None,
+        });
+        Task::perform(blocking(move || quick_content(&e)), move |c| {
+            self_msg(id, Msg::QuickLoaded(generation, c))
+        })
+    }
+
     fn start_transfer(
         &mut self,
         id: window::Id,
@@ -1849,7 +1927,9 @@ impl App {
         let wm = |msg: Msg| self_msg(id, msg);
 
         if let Key::Named(Named::Escape) = key {
-            if w.confirm.is_some() {
+            if w.quick.is_some() {
+                w.quick = None;
+            } else if w.confirm.is_some() {
                 w.confirm = None;
             } else if w.clash.is_some() {
                 w.clash = None;
@@ -1878,6 +1958,36 @@ impl App {
             return Task::none();
         }
         if captured {
+            return Task::none();
+        }
+        if w.quick.is_some() {
+            match key.as_ref() {
+                Key::Named(Named::Space) => {
+                    w.quick = None;
+                }
+                Key::Named(Named::Enter) => {
+                    w.quick = None;
+                    return self.update_win(id, Msg::OpenSelection);
+                }
+                Key::Named(
+                    Named::ArrowDown
+                    | Named::ArrowUp
+                    | Named::ArrowLeft
+                    | Named::ArrowRight
+                    | Named::Home
+                    | Named::End,
+                ) => {
+                    let list = w.view == View::List;
+                    let k = match key.as_ref() {
+                        Key::Named(Named::ArrowLeft) if list => Key::Named(Named::ArrowUp),
+                        Key::Named(Named::ArrowRight) if list => Key::Named(Named::ArrowDown),
+                        _ => key.clone(),
+                    };
+                    let mv = self.move_cursor(id, k, Modifiers::default());
+                    return Task::batch([mv, self.quick_load(id)]);
+                }
+                _ => {}
+            }
             return Task::none();
         }
 
@@ -1918,6 +2028,12 @@ impl App {
                 "t" => Some(Msg::Terminal(w.path.clone())),
                 _ => None,
             },
+            Key::Named(Named::Space)
+                if w.typeahead.0.is_empty()
+                    || w.typeahead.1.elapsed() > Duration::from_millis(900) =>
+            {
+                Some(Msg::Quick)
+            }
             Key::Named(Named::F2) => Some(Msg::RenameStart),
             Key::Named(Named::F5) => Some(Msg::Refresh),
             Key::Named(Named::Delete) if m.shift() => Some(Msg::AskDelete),
@@ -2078,6 +2194,9 @@ impl App {
         }
         if let (Some(ow), Some(list)) = (&w.open_with, &self.desktop_apps) {
             layers.push(open_with_dialog(id, ow, list));
+        }
+        if let Some(q) = &w.quick {
+            layers.push(quick_view(id, q));
         }
         stack(layers).into()
     }
@@ -2351,11 +2470,11 @@ impl App {
                 .on_input(move |s| wm(Msg::RenameInput(s)))
                 .on_submit(wm(Msg::RenameSubmit))
                 .padding([2, 6])
-                .size(13.0 * w.zoom)
+                .size(13.0 * w.text_z())
                 .style(style::input)
                 .into(),
             _ => text(&e.name)
-                .size(13.0 * w.zoom)
+                .size(13.0 * w.text_z())
                 .wrapping(Wrapping::None)
                 .into(),
         };
@@ -2366,22 +2485,22 @@ impl App {
         };
         let (show_mod, show_type) = w.list_cols();
         let r = row![
-            container(self.pic(e, 18.0 * w.zoom, 24.0 * w.zoom, 24.0 * w.zoom))
-                .width(24.0 * w.zoom)
-                .center_x(24.0 * w.zoom),
+            container(self.pic(e, 18.0 * w.zoom, w.list_icon_w(), w.row_h() - 6.0))
+                .width(w.list_icon_w())
+                .center_x(w.list_icon_w()),
             container(name).width(Fill).clip(true),
             text(size)
-                .size(12.0 * w.zoom)
+                .size(12.0 * w.text_z())
                 .color(style::MUTED)
-                .width(84.0 * w.zoom)
+                .width(84.0 * w.text_z())
                 .align_x(Right)
                 .wrapping(Wrapping::None),
         ]
         .push(show_mod.then(|| {
             text(fsops::human_time(e.modified))
-                .size(12.0 * w.zoom)
+                .size(12.0 * w.text_z())
                 .color(style::MUTED)
-                .width(150.0 * w.zoom)
+                .width(150.0 * w.text_z())
                 .wrapping(Wrapping::None)
         }))
         .push(show_type.then(|| {
@@ -2390,9 +2509,9 @@ impl App {
             } else {
                 e.kind.label().to_string()
             })
-            .size(12.0 * w.zoom)
+            .size(12.0 * w.text_z())
             .color(style::MUTED)
-            .width(96.0 * w.zoom)
+            .width(96.0 * w.text_z())
             .wrapping(Wrapping::None)
         }))
         .spacing(12)
@@ -2435,18 +2554,18 @@ impl App {
         let wm = move |m: Msg| self_msg(id, m);
         let e = w.entry(vi);
         let selected = w.is_selected(vi);
-        let pic = self.pic(e, 52.0 * w.zoom, 88.0 * w.zoom, 64.0 * w.zoom);
+        let pic = self.pic(e, 52.0 * w.zoom, 96.0 * w.zoom, 66.0 * w.zoom);
         let name: Element<'a, Message> = match &w.rename {
             Some((old, val)) if *old == e.name => text_input("", val)
                 .id(w.ids.rename.clone())
                 .on_input(move |s| wm(Msg::RenameInput(s)))
                 .on_submit(wm(Msg::RenameSubmit))
                 .padding([2, 4])
-                .size(12.0 * w.zoom)
+                .size(12.0 * w.text_z())
                 .style(style::input)
                 .into(),
             _ => text(&e.name)
-                .size(12.0 * w.zoom)
+                .size(12.0 * w.text_z())
                 .align_x(Center)
                 .width(Fill)
                 .wrapping(Wrapping::WordOrGlyph)
@@ -2458,7 +2577,10 @@ impl App {
                 .width(Fill)
                 .align_x(Center)
                 .align_y(Alignment::End),
-            container(name).height(36.0 * w.zoom).width(Fill).clip(true),
+            container(name)
+                .height(36.0 * w.text_z())
+                .width(Fill)
+                .clip(true),
         ]
         .spacing(6)
         .padding(6);
@@ -3010,19 +3132,31 @@ fn list_header<'a>(id: window::Id, w: &'a Win) -> Element<'a, Message> {
     };
     container(
         row![
-            space().width(24.0 * w.zoom),
+            space().width(w.list_icon_w()),
             col("Name", SortKey::Name, Fill, false),
-            col("Size", SortKey::Size, Length::Fixed(84.0 * w.zoom), true),
+            col(
+                "Size",
+                SortKey::Size,
+                Length::Fixed(84.0 * w.text_z()),
+                true
+            ),
         ]
         .push(show_mod.then(|| {
             col(
                 "Modified",
                 SortKey::Modified,
-                Length::Fixed(150.0 * w.zoom),
+                Length::Fixed(150.0 * w.text_z()),
                 false,
             )
         }))
-        .push(show_type.then(|| col("Type", SortKey::Kind, Length::Fixed(96.0 * w.zoom), false)))
+        .push(show_type.then(|| {
+            col(
+                "Type",
+                SortKey::Kind,
+                Length::Fixed(96.0 * w.text_z()),
+                false,
+            )
+        }))
         .spacing(12)
         .align_y(Center)
         .padding([0, 10 + PAD as u16]),
@@ -3470,5 +3604,110 @@ fn open_with_dialog<'a>(
     opaque(
         mouse_area(center(opaque(dialog)).style(style::modal_backdrop))
             .on_press(wm(Msg::CloseOpenWith)),
+    )
+}
+
+fn quick_content(e: &Entry) -> QuickContent {
+    match e.kind {
+        Kind::Image | Kind::Video => thumbs::big(e)
+            .map(QuickContent::Image)
+            .unwrap_or(QuickContent::Nothing),
+        Kind::Folder => QuickContent::Nothing,
+        _ => {
+            if e.size > 4 << 20 && !matches!(e.kind, Kind::Text | Kind::Code) {
+                return QuickContent::Nothing;
+            }
+            let Ok(mut f) = std::fs::File::open(&e.path) else {
+                return QuickContent::Nothing;
+            };
+            let mut buf = vec![0u8; 256 * 1024];
+            let n = std::io::Read::read(&mut f, &mut buf).unwrap_or(0);
+            buf.truncate(n);
+            if n == 0 || buf.iter().take(8192).any(|&b| b == 0) {
+                return QuickContent::Nothing;
+            }
+            let s = String::from_utf8_lossy(&buf);
+            let mut out: String = s.lines().take(600).collect::<Vec<_>>().join("\n");
+            if n == buf.capacity() || s.lines().count() > 600 {
+                out.push_str("\n…");
+            }
+            QuickContent::Text(out)
+        }
+    }
+}
+
+fn quick_view<'a>(id: window::Id, q: &'a Quick) -> Element<'a, Message> {
+    let e = &q.entry;
+    let wm = move |m: Msg| self_msg(id, m);
+    let info = if e.is_dir {
+        format!("Folder · {}", fsops::human_time(e.modified))
+    } else {
+        format!(
+            "{} · {} · {}",
+            e.kind.label(),
+            fsops::human_size(e.size),
+            fsops::human_time(e.modified)
+        )
+    };
+    let header = row![
+        column![
+            text(e.name.clone()).size(16).wrapping(Wrapping::None),
+            text(info).size(12).color(style::MUTED),
+        ]
+        .spacing(2)
+        .width(Fill),
+        text("Space or Esc to close · arrows for next")
+            .size(12)
+            .color(style::MUTED),
+    ]
+    .align_y(Center)
+    .spacing(16);
+    let body: Element<'a, Message> = match &q.content {
+        None => center(text("Loading…").size(14).color(style::MUTED)).into(),
+        Some(QuickContent::Image(h)) => image(h.clone())
+            .content_fit(iced::ContentFit::Contain)
+            .width(Fill)
+            .height(Fill)
+            .into(),
+        Some(QuickContent::Text(s)) => container(
+            scrollable(
+                container(text(s.clone()).size(13).font(iced::Font::MONOSPACE))
+                    .padding(16)
+                    .width(Fill),
+            )
+            .style(style::scroll)
+            .height(Fill),
+        )
+        .style(|_| iced::widget::container::Style {
+            background: Some(style::BG.into()),
+            border: iced::Border {
+                radius: 8.0.into(),
+                width: 1.0,
+                color: style::BORDER,
+            },
+            ..Default::default()
+        })
+        .into(),
+        Some(QuickContent::Nothing) => center(
+            column![file_icon(e, 128.0), text(e.name.clone()).size(15)]
+                .spacing(14)
+                .align_x(Center),
+        )
+        .into(),
+    };
+    let panel = container(column![header, body].spacing(16))
+        .padding(22)
+        .width(Fill)
+        .height(Fill)
+        .style(style::menu);
+    opaque(
+        mouse_area(
+            container(opaque(panel))
+                .padding(40)
+                .width(Fill)
+                .height(Fill)
+                .style(style::modal_backdrop),
+        )
+        .on_press(wm(Msg::Quick)),
     )
 }

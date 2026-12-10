@@ -16,7 +16,8 @@
 ## Features
 
 - Opens instantly and stays smooth in folders with hundreds of thousands of files
-- List and icon views, Ctrl+scroll to zoom
+- List and icon views, Ctrl+scroll to zoom up to big thumbnails
+- Quick Look: press Space to see a picture, video or text file big
 - Picture and video thumbnails (reuses the system thumbnail cache on Linux)
 - Several windows instead of tabs, with one shared clipboard
 - Copy and move with progress, cancel, and a Replace / Keep Both / Skip prompt
@@ -58,6 +59,7 @@ Building the Windows version from Linux:
 | Ctrl+H | Show hidden files |
 | Ctrl+1 / Ctrl+2 | List / icon view |
 | Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
+| Space | Quick Look: see the file big, arrows for the next one |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+C | Copy path |
@@ -83,7 +85,7 @@ While dragging, hold Ctrl to copy or Shift to move.
     view = list
     hidden = false
 
-`scale` sizes the whole interface (0.5 to 3.0). `zoom` is the starting file size (0.75 to 2.0). `view` is `list` or `grid`.
+`scale` sizes the whole interface (0.5 to 3.0). `zoom` is the starting file size (0.75 to 3.0). `view` is `list` or `grid`.
 
 ## License
 

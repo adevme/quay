@@ -9,7 +9,7 @@ use tokio::sync::Semaphore;
 
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 const MAX_IMAGE_BYTES: u64 = 80 << 20;
-const SIZE: u32 = 256;
+const SIZE: u32 = 384;
 
 fn ext(e: &Entry) -> &str {
     e.lower.rsplit_once('.').map(|(_, x)| x).unwrap_or("")
@@ -45,7 +45,7 @@ fn build(e: &Entry) -> Option<Handle> {
         return Some(h);
     }
     let img = match e.kind {
-        Kind::Video => video_frame(&e.path)?,
+        Kind::Video => video_frame(&e.path, SIZE)?,
         _ => image::ImageReader::open(&e.path)
             .ok()?
             .with_guessed_format()
@@ -65,7 +65,13 @@ fn build(e: &Entry) -> Option<Handle> {
 }
 
 fn load_png(p: &Path) -> Option<Handle> {
-    let img = image::open(p).ok()?.to_rgba8();
+    let img = image::open(p).ok()?;
+    let img = if img.width() > SIZE || img.height() > SIZE {
+        img.thumbnail(SIZE, SIZE)
+    } else {
+        img
+    }
+    .to_rgba8();
     let (w, h) = (img.width(), img.height());
     Some(Handle::from_rgba(w, h, img.into_raw()))
 }
@@ -95,7 +101,7 @@ fn from_shared_cache(e: &Entry) -> Option<Handle> {
     }
     let base = dirs::cache_dir()?.join("thumbnails");
     let name = format!("{}.png", md5_hex(file_uri(&e.path)?.as_bytes()));
-    for size in ["large", "x-large", "xx-large", "normal"] {
+    for size in ["x-large", "xx-large", "large", "normal"] {
         let p = base.join(size).join(&name);
         if let Ok(md) = std::fs::metadata(&p)
             && fresh(md.modified().ok(), e.modified)
@@ -120,7 +126,7 @@ fn own_cache_path(e: &Entry) -> Option<PathBuf> {
         .and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let key = format!("{}|{}|{}", e.path.display(), secs, e.size);
+    let key = format!("{}|{}|{}|{SIZE}", e.path.display(), secs, e.size);
     Some(
         dirs::cache_dir()?
             .join("quay")
@@ -140,9 +146,9 @@ fn quiet(cmd: &mut Command) -> &mut Command {
         .stderr(std::process::Stdio::null())
 }
 
-fn video_frame(path: &Path) -> Option<image::DynamicImage> {
+fn video_frame(path: &Path, size: u32) -> Option<image::DynamicImage> {
     let tmp = std::env::temp_dir().join(format!(
-        "quay-{}-{}.png",
+        "quay-{}-{size}-{}.png",
         std::process::id(),
         md5_hex(path.as_os_str().as_encoded_bytes())
     ));
@@ -152,7 +158,7 @@ fn video_frame(path: &Path) -> Option<image::DynamicImage> {
             .arg(path)
             .arg("-o")
             .arg(&tmp)
-            .args(["-s", &SIZE.to_string(), "-t", "10%", "-c", "png"]),
+            .args(["-s", &size.to_string(), "-t", "10%", "-c", "png"]),
     )
     .status()
     .map(|s| s.success())
@@ -167,7 +173,7 @@ fn video_frame(path: &Path) -> Option<image::DynamicImage> {
                         "-frames:v",
                         "1",
                         "-vf",
-                        &format!("scale={SIZE}:-2"),
+                        &format!("scale={size}:-2"),
                         "-threads",
                         "1",
                     ])
@@ -184,4 +190,24 @@ fn video_frame(path: &Path) -> Option<image::DynamicImage> {
     let img = image::open(&tmp).ok();
     let _ = std::fs::remove_file(&tmp);
     img
+}
+
+pub fn big(e: &Entry) -> Option<Handle> {
+    let img = match e.kind {
+        Kind::Video => video_frame(&e.path, 1280)?,
+        _ => image::ImageReader::open(&e.path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?
+            .decode()
+            .ok()?,
+    };
+    let img = if img.width() > 2400 || img.height() > 1600 {
+        img.resize(2400, 1600, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    }
+    .to_rgba8();
+    let (w, h) = (img.width(), img.height());
+    Some(Handle::from_rgba(w, h, img.into_raw()))
 }

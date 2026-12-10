@@ -41,7 +41,7 @@ pub fn load() -> Config {
             }
             "zoom" => {
                 if let Ok(x) = v.parse::<f32>() {
-                    c.zoom = x.clamp(0.75, 2.0);
+                    c.zoom = x.clamp(0.75, 3.0);
                 }
             }
             "view" => c.grid = v.eq_ignore_ascii_case("grid"),
