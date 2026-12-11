@@ -24,8 +24,8 @@ use iced::widget::{
     scrollable, sensor, space, stack, svg, text, text_input, tooltip,
 };
 use iced::{
-    Alignment, Center, Element, Event, Fill, Length, Point, Right, Size, Subscription, Task, event,
-    keyboard, mouse, window,
+    Alignment, Center, Element, Event, Fill, Point, Size, Subscription, Task, event, keyboard,
+    mouse, window,
 };
 use places::{Place, PlaceIcon};
 
@@ -166,6 +166,13 @@ struct Clip {
     cut: bool,
 }
 
+#[derive(Clone, Copy)]
+struct ColumnResize {
+    key: SortKey,
+    start_x: f32,
+    start_width: f32,
+}
+
 struct Win {
     path: PathBuf,
     entries: Vec<Entry>,
@@ -179,6 +186,8 @@ struct Win {
     view: View,
     show_hidden: bool,
     sort: SortKey,
+    column_widths: [Option<f32>; 4],
+    column_resize: Option<ColumnResize>,
     asc: bool,
     filter: String,
     path_edit: Option<String>,
@@ -236,6 +245,8 @@ impl Win {
             view: View::List,
             show_hidden: false,
             sort: SortKey::Name,
+            column_widths: [None; 4],
+            column_resize: None,
             asc: true,
             filter: String::new(),
             path_edit: None,
@@ -569,26 +580,48 @@ impl Win {
         (x1 > x0 && y1 > y0).then(|| (Point::new(x0, y0), Size::new(x1 - x0, y1 - y0)))
     }
 
-    fn list_cols(&self) -> (bool, bool) {
+    // Each column ends in a ten-pixel gutter shared by its header and cells.
+    fn list_widths(&self) -> [f32; 4] {
         let base = self.size.width
             - SIDEBAR_W
             - 1.0
             - PAD * 2.0
-            - 16.0
-            - 14.0
+            - 16.0 // horizontal padding inside each row
             - self.list_icon_w()
-            - 10.0 * 2.0
-            - 84.0 * self.text_z();
-        let need = 260.0;
-        let with_mod = base - 150.0 * self.text_z() - 10.0;
-        let with_both = with_mod - 96.0 * self.text_z() - 10.0;
-        if with_both >= need {
-            (true, true)
-        } else if with_mod >= need {
-            (true, false)
-        } else {
-            (false, false)
+            - 10.0;
+        let available = base.max(0.0);
+        let zoom = self.text_z();
+        let [name, size, modified, kind] = self.column_widths;
+        let size = size.unwrap_or(84.0) * zoom;
+        let modified = modified.unwrap_or(150.0) * zoom;
+        let kind = kind.unwrap_or(96.0) * zoom;
+
+        // By default Name fills the space left by the metadata that fits.
+        let mut auto_name = available - size - 20.0;
+        for width in [modified, kind] {
+            if auto_name - width - 10.0 < 260.0 {
+                break;
+            }
+            auto_name -= width + 10.0;
         }
+        let name = name
+            .map_or(auto_name, |w| w * zoom)
+            .max(58.0 * zoom)
+            .min((available - 48.0 * zoom - 20.0).max(0.0));
+        let mut remaining = available - name - 10.0;
+        let mut widths = [name, 0.0, 0.0, 0.0];
+        for (i, (desired, minimum)) in [(size, 48.0), (modified, 80.0), (kind, 48.0)]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 && remaining + 0.01 < minimum * zoom + 10.0 {
+                break;
+            }
+            let width = desired.min((remaining - 10.0).max(0.0));
+            widths[i + 1] = width;
+            remaining -= width + 10.0;
+        }
+        widths
     }
 
     fn cols(&self) -> usize {
@@ -702,6 +735,7 @@ enum Message {
     MouseUp(window::Id),
     MouseDown(window::Id),
     Resized(window::Id, Size),
+    Unfocused(window::Id),
     Dropped(window::Id, PathBuf),
     Closed(window::Id),
     Tick,
@@ -757,6 +791,7 @@ enum Msg {
     ViewButton(View),
     ZoomWheel(mouse::ScrollDelta),
     SortBy(SortKey),
+    ResizeColumn(SortKey),
     OpenSelection,
     OpenNewWindows,
     Terminal(PathBuf),
@@ -892,6 +927,7 @@ impl App {
             w.view = last.view;
             w.show_hidden = last.show_hidden;
             w.sort = last.sort;
+            w.column_widths = last.column_widths;
             w.asc = last.asc;
             w.zoom = last.zoom;
         }
@@ -961,6 +997,9 @@ impl App {
                 let Some(w) = self.windows.get_mut(&id) else {
                     return Task::none();
                 };
+                if w.column_resize.take().is_some() {
+                    return Task::none();
+                }
                 let target = w.drop_target();
                 let moving = w.dragging_items();
                 let dragged = w.drag.as_ref().is_some_and(|d| d.active);
@@ -1054,9 +1093,23 @@ impl App {
                 }
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.mouse = p;
-                    if w.drag.is_some() {
+                    if let Some(resize) = w.column_resize {
+                        let i = resize.key as usize;
+                        let zoom = w.text_z();
+                        let minimum = [58.0, 48.0, 80.0, 48.0][i];
+                        let desired = (resize.start_width + p.x - resize.start_x) / zoom;
+                        w.column_widths[i] = Some(desired.max(minimum));
+                        // Keep the preference within what the window can actually show.
+                        w.column_widths[i] = Some(w.list_widths()[i] / zoom);
+                    } else if w.drag.is_some() {
                         w.drag_to(p);
                     }
+                }
+                Task::none()
+            }
+            Message::Unfocused(id) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.column_resize = None;
                 }
                 Task::none()
             }
@@ -1462,6 +1515,17 @@ impl App {
                     w.zoom_acc = 0.0;
                     return w.set_zoom(step);
                 }
+                Task::none()
+            }
+            Msg::ResizeColumn(key) => {
+                let widths = w.list_widths();
+                // Pin the leading edge while dragging a metadata column.
+                w.column_widths[0] = Some(widths[0] / w.text_z());
+                w.column_resize = Some(ColumnResize {
+                    key,
+                    start_x: w.mouse.x,
+                    start_width: widths[key as usize],
+                });
                 Task::none()
             }
             Msg::SortBy(k) => {
@@ -2480,18 +2544,19 @@ impl App {
         let n = w.visible.len();
         let (content, header): (Element<'a, Message>, Option<Element<'a, Message>>) = match w.view {
             View::List => {
+                let widths = w.list_widths();
                 let first = ((w.scroll_y / w.row_h()).floor() as usize)
                     .saturating_sub(6)
                     .min(n);
                 let last = (first + (vh / w.row_h()).ceil() as usize + 12).min(n);
                 let mut col = column![space().height(first as f32 * w.row_h())];
                 for vi in first..last {
-                    col = col.push(self.list_row(id, w, vi));
+                    col = col.push(self.list_row(id, w, vi, widths));
                 }
                 col = col.push(space().height((n - last) as f32 * w.row_h()));
                 (
                     col.padding([0, PAD as u16]).into(),
-                    Some(list_header(id, w)),
+                    Some(list_header(id, w, widths)),
                 )
             }
             View::Grid => {
@@ -2546,7 +2611,13 @@ impl App {
             .is_some_and(|c| c.cut && c.paths.iter().any(|x| x == p))
     }
 
-    fn list_row<'a>(&'a self, id: window::Id, w: &'a Win, vi: usize) -> Element<'a, Message> {
+    fn list_row<'a>(
+        &'a self,
+        id: window::Id,
+        w: &'a Win,
+        vi: usize,
+        widths: [f32; 4],
+    ) -> Element<'a, Message> {
         let wm = move |m: Msg| self_msg(id, m);
         let e = w.entry(vi);
         let selected = w.is_selected(vi);
@@ -2569,42 +2640,45 @@ impl App {
         } else {
             fsops::human_size(e.size)
         };
-        let (show_mod, show_type) = w.list_cols();
+        let cell = |value: String, width: f32, align: Alignment| {
+            container(
+                text(value)
+                    .size(12.0 * w.text_z())
+                    .color(style::MUTED)
+                    .wrapping(Wrapping::None),
+            )
+            .width(width)
+            .align_x(align)
+            .clip(true)
+        };
+        let [name_width, size_width, modified_width, type_width] = widths;
         let r = row![
             container(self.pic(e, 20.0 * w.zoom, w.list_icon_w(), w.row_h() - 6.0))
                 .width(w.list_icon_w())
                 .center_x(w.list_icon_w()),
-            container(name).width(Fill).clip(true),
-            text(size)
-                .size(12.0 * w.text_z())
-                .color(style::MUTED)
-                .width(84.0 * w.text_z())
-                .align_x(Right)
-                .wrapping(Wrapping::None),
+            container(name).width(name_width).clip(true),
+            cell(size, size_width, Alignment::End),
         ]
-        .push(show_mod.then(|| {
-            text(fsops::human_time(e.modified))
-                .size(12.0 * w.text_z())
-                .color(style::MUTED)
-                .width(150.0 * w.text_z())
-                .wrapping(Wrapping::None)
+        .push((modified_width > 0.0).then(|| {
+            cell(
+                fsops::human_time(e.modified),
+                modified_width,
+                Alignment::Start,
+            )
         }))
-        .push(show_type.then(|| {
-            text(if e.is_link {
+        .push((type_width > 0.0).then(|| {
+            let kind = if e.is_link {
                 format!("{} (link)", e.kind.label())
             } else {
                 e.kind.label().to_string()
-            })
-            .size(12.0 * w.text_z())
-            .color(style::MUTED)
-            .width(96.0 * w.text_z())
-            .wrapping(Wrapping::None)
+            };
+            cell(kind, type_width, Alignment::Start)
         }))
         .spacing(10)
         .align_y(Center)
         .padding([0, 8])
         .height(w.row_h());
-        mouse_area(container(r).height(w.row_h()).style(style::row(
+        mouse_area(container(r).width(Fill).height(w.row_h()).style(style::row(
             selected || w.drop_hl(vi),
             w.hovered == Some(vi),
             self.is_cut(&e.path),
@@ -3072,6 +3146,7 @@ fn on_event(ev: Event, status: event::Status, id: window::Id) -> Option<Message>
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
             Some(Message::MouseUp(id))
         }
+        Event::Window(window::Event::Unfocused) => Some(Message::Unfocused(id)),
         Event::Window(window::Event::Resized(size)) => Some(Message::Resized(id, size)),
         Event::Window(window::Event::FileDropped(p)) => Some(Message::Dropped(id, p)),
         _ => None,
@@ -3187,9 +3262,8 @@ fn breadcrumbs<'a>(id: window::Id, path: &Path) -> Element<'a, Message> {
     .into()
 }
 
-fn list_header<'a>(id: window::Id, w: &'a Win) -> Element<'a, Message> {
-    let (show_mod, show_type) = w.list_cols();
-    let col = |label: &'a str, key: SortKey, width: Length, right: bool| -> Element<'a, Message> {
+fn list_header<'a>(id: window::Id, w: &'a Win, widths: [f32; 4]) -> Element<'a, Message> {
+    let col = |label: &'a str, key: SortKey, right: bool| -> Element<'a, Message> {
         let mut r = row![text(label).size(12)].spacing(4).align_y(Center);
         if w.sort == key {
             let ic = if w.asc {
@@ -3209,44 +3283,28 @@ fn list_header<'a>(id: window::Id, w: &'a Win) -> Element<'a, Message> {
         } else {
             Alignment::Start
         });
-        button(c)
+        let sort = button(c.clip(true))
             .padding(0)
-            .width(width)
+            .width(widths[key as usize])
             .style(style::header_button)
-            .on_press(self_msg(id, Msg::SortBy(key)))
-            .into()
+            .on_press(self_msg(id, Msg::SortBy(key)));
+        let divider = mouse_area(
+            container(container(rule::vertical(1)).height(14))
+                .center_x(10)
+                .center_y(HEADER_H),
+        )
+        .interaction(mouse::Interaction::ResizingHorizontally)
+        .on_press(self_msg(id, Msg::ResizeColumn(key)));
+        row![sort, divider].align_y(Center).into()
     };
-    container(
-        row![
-            space().width(w.list_icon_w()),
-            col("Name", SortKey::Name, Fill, false),
-            col(
-                "Size",
-                SortKey::Size,
-                Length::Fixed(84.0 * w.text_z()),
-                true
-            ),
-        ]
-        .push(show_mod.then(|| {
-            col(
-                "Modified",
-                SortKey::Modified,
-                Length::Fixed(150.0 * w.text_z()),
-                false,
-            )
-        }))
-        .push(show_type.then(|| {
-            col(
-                "Type",
-                SortKey::Kind,
-                Length::Fixed(96.0 * w.text_z()),
-                false,
-            )
-        }))
-        .spacing(10)
-        .align_y(Center)
-        .padding([0, 8 + PAD as u16]),
-    )
+    row![
+        space().width(w.list_icon_w() + 10.0),
+        col("Name", SortKey::Name, false),
+        col("Size", SortKey::Size, true),
+    ]
+    .push((widths[2] > 0.0).then(|| col("Modified", SortKey::Modified, false)))
+    .push((widths[3] > 0.0).then(|| col("Type", SortKey::Kind, false)))
+    .padding([0, 8 + PAD as u16])
     .height(HEADER_H)
     .align_y(Center)
     .into()
