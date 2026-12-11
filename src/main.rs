@@ -2400,8 +2400,8 @@ impl App {
             .width(190)
             .style(style::input);
         let magnifier = svg(icons::SEARCH.clone())
-            .width(18)
-            .height(18)
+            .width(17)
+            .height(17)
             .style(style::tint(style::MUTED));
         let filter = stack![
             filter_input,
