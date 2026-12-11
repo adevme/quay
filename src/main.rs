@@ -2392,20 +2392,23 @@ impl App {
             None => breadcrumbs(id, &w.path),
         };
 
-        let filter = text_input("Filter", &w.filter)
+        let filter_input = text_input("Filter", &w.filter)
             .id(w.ids.filter.clone())
             .on_input(move |s| wm(Msg::Filter(s)))
-            .icon(text_input::Icon {
-                font: iced::Font::default(),
-                code_point: '⌕',
-                size: Some(14.0.into()),
-                spacing: 6.0,
-                side: text_input::Side::Left,
-            })
-            .padding([6, 10])
+            .padding(iced::Padding::from([6, 10]).left(34))
             .size(13)
             .width(190)
             .style(style::input);
+        let magnifier = svg(icons::SEARCH.clone())
+            .width(18)
+            .height(18)
+            .style(style::tint(style::MUTED));
+        let filter = stack![
+            filter_input,
+            container(magnifier)
+                .padding(iced::padding::left(10))
+                .center_y(Fill)
+        ];
 
         let right = row![
             tool(

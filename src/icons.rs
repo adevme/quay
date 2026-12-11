@@ -20,6 +20,10 @@ icon!(BACK, r#"<path d="M15 5l-7 7 7 7"/>"#);
 icon!(FORWARD, r#"<path d="M9 5l7 7-7 7"/>"#);
 icon!(UP, r#"<path d="M5 15l7-7 7 7"/>"#);
 icon!(
+    SEARCH,
+    r#"<circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>"#
+);
+icon!(
     REFRESH,
     r#"<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>"#
 );
