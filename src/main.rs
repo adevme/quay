@@ -2409,6 +2409,12 @@ impl App {
 
         let right = row![
             tool(
+                &icons::NEW_FOLDER,
+                "New folder (Ctrl+Shift+N)",
+                (!fsops::is_trash(&w.path)).then(|| wm(Msg::NewFolder)),
+                false
+            ),
+            tool(
                 if w.show_hidden {
                     &icons::EYE
                 } else {
@@ -2907,6 +2913,13 @@ impl App {
                 sep(&mut items, &h);
                 item(&mut items, "Delete", "Delete", Some(wm(Msg::Trash)), true);
                 sep(&mut items, &h);
+                item(
+                    &mut items,
+                    "New Folder",
+                    "Ctrl+Shift+N",
+                    Some(wm(Msg::NewFolder)),
+                    false,
+                );
                 item(
                     &mut items,
                     "Properties",

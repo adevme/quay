@@ -43,6 +43,10 @@ icon!(
     WINDOW,
     r#"<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9h18"/>"#
 );
+icon!(
+    NEW_FOLDER,
+    r#"<path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>"#
+);
 icon!(CHEV_UP, r#"<path d="M7 14l5-5 5 5"/>"#);
 icon!(CHEV_DOWN, r#"<path d="M7 10l5 5 5-5"/>"#);
 
