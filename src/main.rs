@@ -29,7 +29,7 @@ use iced::{
 };
 use places::{Place, PlaceIcon};
 
-const ROW_H: f32 = 30.0;
+const ROW_H: f32 = 28.0;
 const TILE_W: f32 = 116.0;
 const TILE_H: f32 = 120.0;
 const SIDEBAR_W: f32 = 212.0;
@@ -37,7 +37,7 @@ const TOOLBAR_H: f32 = 52.0;
 const STATUS_H: f32 = 28.0;
 const HEADER_H: f32 = 28.0;
 const MENU_W: f32 = 236.0;
-const PAD: f32 = 8.0;
+const PAD: f32 = 4.0;
 
 fn main() -> iced::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -361,7 +361,7 @@ impl Win {
 
     fn list_icon_w(&self) -> f32 {
         if self.zoom >= 1.5 {
-            (self.row_h() * 1.6).round()
+            (self.row_h() * 1.25).round()
         } else {
             (24.0 * self.zoom).round()
         }
@@ -574,14 +574,14 @@ impl Win {
             - SIDEBAR_W
             - 1.0
             - PAD * 2.0
-            - 20.0
+            - 16.0
             - 14.0
             - self.list_icon_w()
-            - 12.0 * 2.0
+            - 10.0 * 2.0
             - 84.0 * self.text_z();
         let need = 260.0;
-        let with_mod = base - 150.0 * self.text_z() - 12.0;
-        let with_both = with_mod - 96.0 * self.text_z() - 12.0;
+        let with_mod = base - 150.0 * self.text_z() - 10.0;
+        let with_both = with_mod - 96.0 * self.text_z() - 10.0;
         if with_both >= need {
             (true, true)
         } else if with_mod >= need {
@@ -2571,7 +2571,7 @@ impl App {
         };
         let (show_mod, show_type) = w.list_cols();
         let r = row![
-            container(self.pic(e, 18.0 * w.zoom, w.list_icon_w(), w.row_h() - 6.0))
+            container(self.pic(e, 20.0 * w.zoom, w.list_icon_w(), w.row_h() - 6.0))
                 .width(w.list_icon_w())
                 .center_x(w.list_icon_w()),
             container(name).width(Fill).clip(true),
@@ -2600,9 +2600,9 @@ impl App {
             .width(96.0 * w.text_z())
             .wrapping(Wrapping::None)
         }))
-        .spacing(12)
+        .spacing(10)
         .align_y(Center)
-        .padding([0, 10])
+        .padding([0, 8])
         .height(w.row_h());
         mouse_area(container(r).height(w.row_h()).style(style::row(
             selected || w.drop_hl(vi),
@@ -3243,9 +3243,9 @@ fn list_header<'a>(id: window::Id, w: &'a Win) -> Element<'a, Message> {
                 false,
             )
         }))
-        .spacing(12)
+        .spacing(10)
         .align_y(Center)
-        .padding([0, 10 + PAD as u16]),
+        .padding([0, 8 + PAD as u16]),
     )
     .height(HEADER_H)
     .align_y(Center)
