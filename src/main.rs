@@ -177,6 +177,7 @@ struct Win {
     back: Vec<PathBuf>,
     forward: Vec<PathBuf>,
     view: View,
+    sidebar_open: bool,
     show_hidden: bool,
     sort: SortKey,
     asc: bool,
@@ -234,6 +235,7 @@ impl Win {
             back: Vec::new(),
             forward: Vec::new(),
             view: View::List,
+            sidebar_open: true,
             show_hidden: false,
             sort: SortKey::Name,
             asc: true,
@@ -397,6 +399,14 @@ impl Win {
         }
     }
 
+    fn content_left(&self) -> f32 {
+        if self.sidebar_open {
+            SIDEBAR_W + 1.0
+        } else {
+            0.0
+        }
+    }
+
     fn content_top(&self) -> f32 {
         TOOLBAR_H
             + 1.0
@@ -409,7 +419,7 @@ impl Win {
 
     fn to_content(&self, p: Point) -> Point {
         Point::new(
-            p.x - (SIDEBAR_W + 1.0 + PAD),
+            p.x - (self.content_left() + PAD),
             p.y - self.content_top() + self.scroll_y,
         )
     }
@@ -555,11 +565,11 @@ impl Win {
     fn band(&self) -> Option<(Point, Size)> {
         let d = self.drag.as_ref().filter(|d| d.active && !d.moving)?;
         let cur = self.mouse;
-        let ox = SIDEBAR_W + 1.0 + PAD;
+        let ox = self.content_left() + PAD;
         let top = self.content_top();
         let s = Point::new(d.start.x + ox, d.start.y + top - self.scroll_y);
         let (x0, x1) = (
-            s.x.min(cur.x).max(SIDEBAR_W + 1.0),
+            s.x.min(cur.x).max(self.content_left()),
             s.x.max(cur.x).min(self.size.width),
         );
         let (y0, y1) = (
@@ -571,8 +581,7 @@ impl Win {
 
     fn list_cols(&self) -> (bool, bool) {
         let base = self.size.width
-            - SIDEBAR_W
-            - 1.0
+            - self.content_left()
             - PAD * 2.0
             - 16.0
             - 14.0
@@ -592,7 +601,7 @@ impl Win {
     }
 
     fn cols(&self) -> usize {
-        let avail = self.size.width - SIDEBAR_W - 1.0 - PAD * 2.0 - 12.0;
+        let avail = self.size.width - self.content_left() - PAD * 2.0 - 12.0;
         ((avail / self.tile_w()).floor() as usize).max(1)
     }
 
@@ -751,6 +760,7 @@ enum Msg {
     PathEdit(String),
     PathSubmit,
     Filter(String),
+    ToggleSidebar,
     ToggleHidden,
     SetView(View),
     Zoom(i32),
@@ -889,6 +899,7 @@ impl App {
             w.view = View::Grid;
         }
         if let Some(last) = self.windows.values().last() {
+            w.sidebar_open = last.sidebar_open;
             w.view = last.view;
             w.show_hidden = last.show_hidden;
             w.sort = last.sort;
@@ -1424,6 +1435,11 @@ impl App {
                 w.filter = s;
                 w.refilter();
                 w.scroll_top()
+            }
+            Msg::ToggleSidebar => {
+                w.sidebar_open = !w.sidebar_open;
+                w.drop_place = None;
+                Task::none()
             }
             Msg::ToggleHidden => {
                 w.show_hidden = !w.show_hidden;
@@ -2214,14 +2230,22 @@ impl App {
         let Some(w) = self.windows.get(&id) else {
             return space().into();
         };
+        let sidebar: Element<'_, Message> = if w.sidebar_open {
+            row![
+                self.sidebar(id, w),
+                rule::vertical(1).style(|_| rule::Style {
+                    color: style::BORDER,
+                    radius: 0.0.into(),
+                    fill_mode: rule::FillMode::Full,
+                    snap: true,
+                })
+            ]
+            .into()
+        } else {
+            space().width(0).into()
+        };
         let body = row![
-            self.sidebar(id, w),
-            rule::vertical(1).style(|_| rule::Style {
-                color: style::BORDER,
-                radius: 0.0.into(),
-                fill_mode: rule::FillMode::Full,
-                snap: true,
-            }),
+            sidebar,
             column![
                 self.toolbar(id, w),
                 hline(),
@@ -2353,6 +2377,16 @@ impl App {
     fn toolbar<'a>(&'a self, id: window::Id, w: &'a Win) -> Element<'a, Message> {
         let wm = move |m: Msg| self_msg(id, m);
         let nav = row![
+            tool(
+                &icons::SIDEBAR,
+                if w.sidebar_open {
+                    "Hide sidebar"
+                } else {
+                    "Show sidebar"
+                },
+                Some(wm(Msg::ToggleSidebar)),
+                w.sidebar_open,
+            ),
             tool(
                 &icons::BACK,
                 "Back (Alt+←)",

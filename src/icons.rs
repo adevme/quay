@@ -16,6 +16,10 @@ macro_rules! icon {
     };
 }
 
+icon!(
+    SIDEBAR,
+    r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>"#
+);
 icon!(BACK, r#"<path d="M15 5l-7 7 7 7"/>"#);
 icon!(FORWARD, r#"<path d="M9 5l7 7-7 7"/>"#);
 icon!(UP, r#"<path d="M5 15l7-7 7 7"/>"#);
