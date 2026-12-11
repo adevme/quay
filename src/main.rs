@@ -153,6 +153,14 @@ struct OpenWith {
     all: bool,
 }
 
+struct Handoff {
+    from: window::Id,
+    paths: Vec<PathBuf>,
+    at: Instant,
+    copy: bool,
+    mv: bool,
+}
+
 struct Clip {
     paths: Vec<PathBuf>,
     cut: bool,
@@ -421,6 +429,25 @@ impl Win {
                 p.x < 10.0 + 24.0 * z + 12.0 + name_px + 10.0
             }
         }
+    }
+
+    fn entry_at(&self, p: Point) -> Option<usize> {
+        let c = self.to_content(p);
+        let top = self.content_top();
+        if p.y < top || p.y > self.size.height - STATUS_H || c.x < 0.0 || c.y < 0.0 {
+            return None;
+        }
+        let vi = match self.view {
+            View::List => (c.y / self.row_h()) as usize,
+            View::Grid => {
+                let col = (c.x / self.tile_w()) as usize;
+                if col >= self.cols() {
+                    return None;
+                }
+                (c.y / self.tile_h()) as usize * self.cols() + col
+            }
+        };
+        (vi < self.visible.len()).then_some(vi)
     }
 
     fn drop_hl(&self, vi: usize) -> bool {
@@ -765,6 +792,7 @@ enum Msg {
 }
 
 struct App {
+    handoff: Option<Handoff>,
     desktop_apps: Option<Vec<apps::DesktopApp>>,
     jobs: Vec<Job>,
     job_seq: u64,
@@ -804,6 +832,7 @@ fn display_name(p: &Path) -> String {
 impl App {
     fn boot(start: Vec<PathBuf>) -> (Self, Task<Message>) {
         let mut app = App {
+            handoff: None,
             desktop_apps: None,
             jobs: Vec::new(),
             job_seq: 0,
@@ -943,6 +972,24 @@ impl App {
                 }
                 w.drag = None;
                 w.drop_place = None;
+                let outside = w.mouse.x < 0.0
+                    || w.mouse.y < 0.0
+                    || w.mouse.x > w.size.width
+                    || w.mouse.y > w.size.height;
+                if moving && outside {
+                    let paths = w.selection_paths();
+                    let m = w.modifiers;
+                    if !paths.is_empty() {
+                        self.handoff = Some(Handoff {
+                            from: id,
+                            paths,
+                            at: Instant::now(),
+                            copy: m.command(),
+                            mv: m.shift(),
+                        });
+                    }
+                    return Task::none();
+                }
                 let (Some(dest), true) = (target, moving) else {
                     return Task::none();
                 };
@@ -964,6 +1011,47 @@ impl App {
                 self.start_transfer(id, paths, dest, cut)
             }
             Message::Cursor(id, p) => {
+                if let Some(h) = self.handoff.take() {
+                    if h.at.elapsed() > Duration::from_millis(600) {
+                    } else if h.from == id {
+                        self.handoff = Some(h);
+                    } else if let Some(w) = self.windows.get_mut(&id) {
+                        w.mouse = p;
+                        let dest = w
+                            .entry_at(p)
+                            .map(|vi| w.entry(vi))
+                            .filter(|e| e.is_dir && !h.paths.contains(&e.path))
+                            .map(|e| e.path.clone())
+                            .unwrap_or_else(|| w.path.clone());
+                        if fsops::is_trash(&dest) {
+                            return Task::perform(
+                                blocking(move || fsops::trash(&h.paths)),
+                                move |r| {
+                                    Message::OpDone(
+                                        id,
+                                        r.map(|n| {
+                                            format!(
+                                                "Deleted {n} item{} Â· Ctrl+Z to undo",
+                                                plural(n)
+                                            )
+                                        }),
+                                        None,
+                                        false,
+                                        None,
+                                    )
+                                },
+                            );
+                        }
+                        let cut = if h.copy {
+                            false
+                        } else if h.mv {
+                            true
+                        } else {
+                            fsops::same_device(&h.paths[0], &dest)
+                        };
+                        return self.start_transfer(id, h.paths, dest, cut);
+                    }
+                }
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.mouse = p;
                     if w.drag.is_some() {

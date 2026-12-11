@@ -21,7 +21,7 @@
 - Picture and video thumbnails (reuses the system thumbnail cache on Linux)
 - Several windows instead of tabs, with one shared clipboard
 - Copy and move with progress, cancel, and a Replace / Keep Both / Skip prompt
-- Drag files onto folders, the sidebar or the path bar; drop files in from other apps
+- Drag files onto folders, the sidebar, the path bar or another Quay window; drop files in from other apps
 - Drag a box to select
 - Undo (Ctrl+Z) for rename, move, copy, trash and new folder
 - Trash view with restore and empty
