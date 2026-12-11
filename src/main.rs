@@ -2525,16 +2525,14 @@ impl App {
         .on_press(wm(Msg::BgPress))
         .on_right_press(wm(Msg::BgMenu));
 
-        let list: Element<'a, Message> = if w.modifiers.command() {
-            stack![
-                list,
-                mouse_area(space().width(Fill).height(Fill))
-                    .on_scroll(move |d| wm(Msg::ZoomWheel(d))),
-            ]
-            .into()
+        let zoom_layer: Element<'a, Message> = if w.modifiers.command() {
+            mouse_area(space().width(Fill).height(Fill))
+                .on_scroll(move |d| wm(Msg::ZoomWheel(d)))
+                .into()
         } else {
-            list.into()
+            space().into()
         };
+        let list: Element<'a, Message> = stack![list, zoom_layer].into();
 
         match header {
             Some(h) => column![h, list].height(Fill).into(),
