@@ -1379,7 +1379,7 @@ impl App {
                     w.select_only(vi);
                 }
                 if !m.shift() {
-                    w.start_drag(m.command(), Some(vi));
+                    w.start_drag(m.command(), (!m.command()).then_some(vi));
                 }
                 Task::none()
             }
