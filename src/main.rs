@@ -2,6 +2,7 @@
 
 mod apps;
 mod config;
+mod dnd;
 mod fsops;
 mod icons;
 mod install;
@@ -220,6 +221,7 @@ struct Win {
     zoom_acc: f32,
     drag: Option<Drag>,
     drop_place: Option<PathBuf>,
+    dnd_over: Option<usize>,
     collapse_to: Option<usize>,
     press_pos: Point,
     ids: Ids,
@@ -280,6 +282,7 @@ impl Win {
             zoom_acc: 0.0,
             drag: None,
             drop_place: None,
+            dnd_over: None,
             collapse_to: None,
             press_pos: Point::ORIGIN,
             ids: Ids {
@@ -472,7 +475,17 @@ impl Win {
         (vi < self.visible.len()).then_some(vi)
     }
 
+    fn folder_at(&self, p: Point, dragged: &[PathBuf]) -> Option<usize> {
+        self.entry_at(p).filter(|&vi| {
+            let e = self.entry(vi);
+            e.is_dir && !dragged.contains(&e.path)
+        })
+    }
+
     fn drop_hl(&self, vi: usize) -> bool {
+        if self.dnd_over == Some(vi) {
+            return true;
+        }
         self.dragging_items()
             && self.drop_place.is_none()
             && self.hovered == Some(vi)
@@ -748,6 +761,8 @@ enum Message {
     Unfocused(window::Id),
     Dropped(window::Id, PathBuf),
     Closed(window::Id),
+    Surface(window::Id, Option<(usize, usize)>),
+    Dnd(dnd::Event),
     Tick,
     NewWindow(PathBuf),
     NeedThumb(Box<Entry>),
@@ -840,6 +855,8 @@ enum Msg {
 
 struct App {
     handoff: Option<Handoff>,
+    dnd: Option<dnd::Dnd>,
+    surfaces: HashMap<usize, window::Id>,
     desktop_apps: Option<Vec<apps::DesktopApp>>,
     jobs: Vec<Job>,
     job_seq: u64,
@@ -881,6 +898,8 @@ impl App {
     fn boot(start: Vec<PathBuf>) -> (Self, Task<Message>) {
         let mut app = App {
             handoff: None,
+            dnd: None,
+            surfaces: HashMap::new(),
             desktop_apps: None,
             jobs: Vec::new(),
             job_seq: 0,
@@ -947,7 +966,10 @@ impl App {
             w.zoom = last.zoom;
         }
         self.windows.insert(id, w);
-        Task::batch([open.discard(), self.load(id)])
+        let surface = open
+            .then(|id| window::run(id, dnd::handles))
+            .map(move |h| Message::Surface(id, h));
+        Task::batch([surface, self.load(id)])
     }
 
     fn load(&mut self, id: window::Id) -> Task<Message> {
@@ -1072,39 +1094,7 @@ impl App {
                         self.handoff = Some(h);
                     } else if let Some(w) = self.windows.get_mut(&id) {
                         w.mouse = p;
-                        let dest = w
-                            .entry_at(p)
-                            .map(|vi| w.entry(vi))
-                            .filter(|e| e.is_dir && !h.paths.contains(&e.path))
-                            .map(|e| e.path.clone())
-                            .unwrap_or_else(|| w.path.clone());
-                        if fsops::is_trash(&dest) {
-                            return Task::perform(
-                                blocking(move || fsops::trash(&h.paths)),
-                                move |r| {
-                                    Message::OpDone(
-                                        id,
-                                        r.map(|n| {
-                                            format!(
-                                                "Deleted {n} item{} Â· Ctrl+Z to undo",
-                                                plural(n)
-                                            )
-                                        }),
-                                        None,
-                                        false,
-                                        None,
-                                    )
-                                },
-                            );
-                        }
-                        let cut = if h.copy {
-                            false
-                        } else if h.mv {
-                            true
-                        } else {
-                            fsops::same_device(&h.paths[0], &dest)
-                        };
-                        return self.start_transfer(id, h.paths, dest, cut);
+                        return self.drop_on(id, h.paths, h.copy, h.mv);
                     }
                 }
                 if let Some(w) = self.windows.get_mut(&id) {
@@ -1119,6 +1109,7 @@ impl App {
                         w.column_widths[i] = Some(w.list_widths()[i] / zoom);
                     } else if w.drag.is_some() {
                         w.drag_to(p);
+                        self.drag_out(id);
                     }
                 }
                 Task::none()
@@ -1143,9 +1134,28 @@ impl App {
                 let dest = w.path.clone();
                 self.start_transfer(id, vec![p], dest, false)
             }
+            Message::Surface(id, handles) => {
+                let Some((display, surface)) = handles else {
+                    return Task::none();
+                };
+                self.surfaces.insert(surface, id);
+                if self.dnd.is_some() {
+                    return Task::none();
+                }
+                let Some((dnd, events)) = dnd::Dnd::new(display) else {
+                    return Task::none();
+                };
+                self.dnd = Some(dnd);
+                Task::run(events, Message::Dnd)
+            }
+            Message::Dnd(event) => self.on_dnd(event),
             Message::Closed(id) => {
                 self.windows.remove(&id);
+                self.surfaces.retain(|_, w| *w != id);
                 if self.windows.is_empty() {
+                    if let Some(mut dnd) = self.dnd.take() {
+                        dnd.stop();
+                    }
                     iced::exit()
                 } else {
                     Task::none()
@@ -2023,6 +2033,100 @@ impl App {
         Task::perform(blocking(move || quick_content(&e, look)), move |c| {
             self_msg(id, Msg::QuickLoaded(generation, c))
         })
+    }
+
+    fn drag_out(&mut self, id: window::Id) {
+        let surface = self.surfaces.iter().find(|(_, w)| **w == id);
+        let (Some(dnd), Some((&surface, _)), Some(w)) =
+            (&self.dnd, surface, self.windows.get_mut(&id))
+        else {
+            return;
+        };
+        let p = w.mouse;
+        let outside = p.x < 0.0 || p.y < 0.0 || p.x > w.size.width || p.y > w.size.height;
+        if !w.dragging_items() || !outside || fsops::is_trash(&w.path) {
+            return;
+        }
+        let paths = w.selection_paths();
+        let m = w.modifiers;
+        if !paths.is_empty() && dnd.drag(surface, &paths, m.command(), m.shift()) {
+            w.drag = None;
+            w.drop_place = None;
+            w.collapse_to = None;
+            w.hovered = None;
+        }
+    }
+
+    fn on_dnd(&mut self, event: dnd::Event) -> Task<Message> {
+        for w in self.windows.values_mut() {
+            w.dnd_over = None;
+        }
+        let scale = self.config.scale;
+        let (surface, x, y, dropped) = match event {
+            dnd::Event::Left => return Task::none(),
+            dnd::Event::Over { surface, x, y } => (surface, x, y, None),
+            dnd::Event::Dropped {
+                surface,
+                x,
+                y,
+                paths,
+                copy,
+                mv,
+            } => (surface, x, y, Some((paths, copy, mv))),
+        };
+        let Some(&id) = self.surfaces.get(&surface) else {
+            return Task::none();
+        };
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        w.mouse = Point::new(x / scale, y / scale);
+        let p = w.mouse;
+        if p.x < w.content_left() || p.y <= TOOLBAR_H || p.y > w.size.height - STATUS_H {
+            return Task::none();
+        }
+        match dropped {
+            Some((paths, copy, mv)) => self.drop_on(id, paths, copy, mv),
+            None => {
+                w.dnd_over = w.folder_at(p, &[]);
+                Task::none()
+            }
+        }
+    }
+
+    fn drop_on(
+        &mut self,
+        id: window::Id,
+        mut paths: Vec<PathBuf>,
+        copy: bool,
+        mv: bool,
+    ) -> Task<Message> {
+        let Some(w) = self.windows.get(&id) else {
+            return Task::none();
+        };
+        let dest = w
+            .folder_at(w.mouse, &paths)
+            .map(|vi| w.entry(vi).path.clone())
+            .unwrap_or_else(|| w.path.clone());
+        if fsops::is_trash(&dest) {
+            return Task::perform(blocking(move || fsops::trash(&paths)), move |r| {
+                Message::OpDone(
+                    id,
+                    r.map(|n| format!("Deleted {n} item{} · Ctrl+Z to undo", plural(n))),
+                    None,
+                    false,
+                    None,
+                )
+            });
+        }
+        let cut = !copy && (mv || fsops::same_device(&paths[0], &dest));
+        if cut {
+            paths.retain(|p| p.parent() != Some(dest.as_path()));
+        }
+        if paths.is_empty() {
+            return Task::none();
+        }
+        self.start_transfer(id, paths, dest, cut)
     }
 
     fn start_transfer(

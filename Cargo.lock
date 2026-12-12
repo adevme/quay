@@ -3190,8 +3190,11 @@ dependencies = [
  "md-5",
  "mime_guess",
  "opener",
+ "rustix 1.1.6",
  "tokio",
  "trash",
+ "wayland-backend",
+ "wayland-client",
  "windows 0.61.3",
  "windows-sys 0.59.0",
 ]

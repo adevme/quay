@@ -17,6 +17,11 @@ opener = "0.9.0"
 tokio = { version = "1.54.1", features = ["rt", "sync"] }
 trash = "5.4.0"
 
+[target."cfg(all(unix, not(target_os = \"macos\")))".dependencies]
+rustix = { version = "1", features = ["event"] }
+wayland-backend = { version = "0.3", features = ["client_system", "dlopen"] }
+wayland-client = "0.31"
+
 [target."cfg(windows)".dependencies]
 windows = { version = "0.61", features = ["Win32_UI_Shell", "Win32_System_Com", "Win32_System_Registry", "Win32_Foundation", "Win32_Security"] }
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
