@@ -23,6 +23,7 @@ fn uid() -> u32 {
 
 fn cans() -> Vec<Can> {
     let mut v = Vec::new();
+
     if let Some(d) = dirs::data_dir() {
         v.push(Can {
             top: None,
@@ -33,15 +34,18 @@ fn cans() -> Vec<Can> {
     let Ok(mounts) = fs::read_to_string("/proc/mounts") else {
         return v;
     };
+
     for line in mounts.lines() {
         let mut it = line.split_whitespace();
         let (Some(_), Some(mp), Some(fstype)) = (it.next(), it.next(), it.next()) else {
             continue;
         };
+
         if !LOCAL_FS.contains(&fstype) || mp.starts_with("/proc") || mp.starts_with("/sys") {
             continue;
         }
         let top = PathBuf::from(mp.replace("\\040", " "));
+
         for dir in [
             top.join(format!(".Trash-{uid}")),
             top.join(".Trash").join(uid.to_string()),
@@ -61,6 +65,7 @@ fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
+
     while i < b.len() {
         if b[i] == b'%'
             && i + 2 < b.len()
@@ -81,6 +86,7 @@ fn read_info(p: &Path, top: Option<&Path>) -> Option<(PathBuf, Option<SystemTime
     let s = fs::read_to_string(p).ok()?;
     let mut orig = None;
     let mut when = None;
+
     for l in s.lines() {
         if let Some(v) = l.strip_prefix("Path=") {
             let path = PathBuf::from(decode(v.trim()));
@@ -111,10 +117,12 @@ pub fn mtime() -> Option<SystemTime> {
 
 pub fn list() -> Result<Vec<Entry>, String> {
     let mut jobs: Vec<(PathBuf, Option<PathBuf>, PathBuf)> = Vec::new();
+
     for can in cans() {
         let Ok(rd) = fs::read_dir(can.dir.join("info")) else {
             continue;
         };
+
         for f in rd.flatten() {
             jobs.push((f.path(), can.top.clone(), can.dir.clone()));
         }
@@ -139,9 +147,11 @@ pub fn list() -> Result<Vec<Entry>, String> {
     });
     let mut out = Vec::with_capacity(jobs.len());
     let mut seen = std::collections::HashMap::<String, usize>::new();
+
     for (_, base, mut e) in parts.into_iter().flatten() {
         let n = seen.entry(base.clone()).or_insert(0);
         *n += 1;
+
         if *n > 1 {
             e.name = format!("{base} ({n})");
             e.lower = e.name.to_lowercase();
@@ -184,10 +194,12 @@ fn file_for(info: &Path) -> Option<PathBuf> {
 fn top_for(info: &Path) -> Option<PathBuf> {
     let can = info.parent()?.parent()?;
     let home = dirs::data_dir()?.join("Trash");
+
     if can == home {
         return None;
     }
     let up = can.parent()?;
+
     if up.file_name().and_then(|n| n.to_str()) == Some(".Trash") {
         up.parent().map(Path::to_path_buf)
     } else {
@@ -197,13 +209,16 @@ fn top_for(info: &Path) -> Option<PathBuf> {
 
 pub fn restore(ids: &[std::ffi::OsString]) -> Result<usize, String> {
     let mut n = 0;
+
     for id in ids {
         let info = Path::new(id);
         let file = file_for(info).ok_or("Bad trash entry")?;
         let (orig, _) = read_info(info, top_for(info).as_deref()).ok_or("Bad trash entry")?;
+
         if fs::symlink_metadata(&orig).is_ok() {
             return Err(format!("{} already exists", orig.display()));
         }
+
         if let Some(p) = orig.parent() {
             fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
@@ -219,8 +234,10 @@ pub fn purge(ids: Option<&[std::ffi::OsString]>) -> Result<usize, String> {
         Some(i) => i.to_vec(),
         None => list()?.into_iter().filter_map(|e| e.trash_id).collect(),
     };
+
     for id in &ids {
         let info = Path::new(id);
+
         if let Some(file) = file_for(info)
             && let Ok(md) = fs::symlink_metadata(&file)
         {

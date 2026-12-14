@@ -57,6 +57,7 @@ pub fn devices() -> Vec<Place> {
     let Ok(mounts) = std::fs::read_to_string("/proc/mounts") else {
         return v;
     };
+
     for line in mounts.lines() {
         let mut it = line.split_whitespace();
         let (Some(dev), Some(mp), Some(fstype)) = (it.next(), it.next(), it.next()) else {
@@ -68,6 +69,7 @@ pub fn devices() -> Vec<Place> {
             || mp.starts_with("/run/media/")
             || (mp == "/home" && dev.starts_with("/dev/"));
         let pseudo = matches!(fstype, "autofs" | "tmpfs" | "proc" | "sysfs" | "devtmpfs");
+
         if !interesting || pseudo || v.iter().any(|p| p.path == Path::new(&mp)) {
             continue;
         }
@@ -89,6 +91,7 @@ fn unescape_mount(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
+
     while i < b.len() {
         if b[i] == b'\\' && i + 3 < b.len() {
             if let Ok(n) =
@@ -127,6 +130,7 @@ fn bookmarks_file() -> Option<PathBuf> {
 
 pub fn load_bookmarks() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
+
     if let Some(f) = bookmarks_file()
         && let Ok(s) = std::fs::read_to_string(f)
     {
@@ -141,6 +145,7 @@ pub fn load_bookmarks() -> Vec<PathBuf> {
 
 pub fn save_bookmarks(list: &[PathBuf]) {
     let Some(f) = bookmarks_file() else { return };
+
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -173,6 +178,7 @@ fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
+
     while i < b.len() {
         if b[i] == b'%'
             && i + 2 < b.len()

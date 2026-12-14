@@ -40,6 +40,7 @@ pub fn install() -> Result<String, String> {
     use std::os::unix::fs::PermissionsExt;
     let (bin, desktop, icons) = targets()?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
+
     if me != bin {
         if let Some(d) = bin.parent() {
             fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -63,6 +64,7 @@ pub fn install() -> Result<String, String> {
         .join("\n")
         + "\n";
     write(&desktop, body.as_bytes())?;
+
     for (s, data) in PNGS {
         write(&icons.join(format!("{s}x{s}/apps/quay.png")), data)?;
     }
@@ -86,11 +88,13 @@ pub fn install() -> Result<String, String> {
 pub fn uninstall() -> Result<String, String> {
     let (bin, desktop, icons) = targets()?;
     let mut gone = Vec::new();
+
     for p in [bin, desktop] {
         if fs::remove_file(&p).is_ok() {
             gone.push(p.display().to_string());
         }
     }
+
     for (s, _) in PNGS {
         let _ = fs::remove_file(icons.join(format!("{s}x{s}/apps/quay.png")));
     }
@@ -126,6 +130,7 @@ fn shortcut(target: &std::path::Path, link: &std::path::Path) -> Result<(), Stri
             .map_err(|e| e.to_string())?;
         sl.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)
             .map_err(|e| e.to_string())?;
+
         if let Some(d) = target.parent() {
             sl.SetWorkingDirectory(&HSTRING::from(d.as_os_str()))
                 .map_err(|e| e.to_string())?;
@@ -158,6 +163,7 @@ fn register(exe: &std::path::Path) -> Result<(), String> {
             &mut key,
             None,
         );
+
         if r.is_err() {
             return Err(format!("Registry: {r:?}"));
         }
@@ -175,6 +181,7 @@ fn register(exe: &std::path::Path) -> Result<(), String> {
                     .unwrap_or_default(),
             ),
         ];
+
         for (name, val) in vals {
             let n = wide(name);
             let v = wide(&val);
@@ -190,9 +197,11 @@ fn register(exe: &std::path::Path) -> Result<(), String> {
 pub fn install() -> Result<String, String> {
     let (exe, link) = dirs_win()?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
+
     if me != exe {
         write(&exe, &fs::read(&me).map_err(|e| e.to_string())?)?;
     }
+
     if let Some(d) = link.parent() {
         fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
@@ -216,6 +225,7 @@ pub fn uninstall() -> Result<String, String> {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()));
     }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
+
     if me == exe {
         let _ = std::process::Command::new("cmd")
             .args([
