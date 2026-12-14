@@ -39,6 +39,7 @@ fn build(e: &Entry) -> Option<Handle> {
         return Some(h);
     }
     let own = own_cache_path(e);
+
     if let Some(p) = &own
         && let Some(h) = load_png(p)
     {
@@ -54,6 +55,7 @@ fn build(e: &Entry) -> Option<Handle> {
             .ok()?,
     };
     let t = img.thumbnail(SIZE, SIZE).to_rgba8();
+
     if let Some(p) = own {
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -84,8 +86,10 @@ fn md5_hex(s: &[u8]) -> String {
 fn file_uri(p: &Path) -> Option<String> {
     let s = p.to_str()?;
     let mut out = String::from("file://");
+
     for b in s.bytes() {
         let keep = b.is_ascii_alphanumeric() || b"-_.~!$&'()*+,;=:@/".contains(&b);
+
         if keep {
             out.push(b as char);
         } else {
@@ -101,8 +105,10 @@ fn from_shared_cache(e: &Entry) -> Option<Handle> {
     }
     let base = dirs::cache_dir()?.join("thumbnails");
     let name = format!("{}.png", md5_hex(file_uri(&e.path)?.as_bytes()));
+
     for size in ["x-large", "xx-large", "large", "normal"] {
         let p = base.join(size).join(&name);
+
         if let Ok(md) = std::fs::metadata(&p)
             && fresh(md.modified().ok(), e.modified)
             && let Some(h) = load_png(&p)
@@ -163,6 +169,7 @@ fn video_frame(path: &Path, size: u32) -> Option<image::DynamicImage> {
     .status()
     .map(|s| s.success())
     .unwrap_or(false);
+
     if !ok || !tmp.exists() {
         for at in ["5", "0"] {
             let done = quiet(
@@ -182,6 +189,7 @@ fn video_frame(path: &Path, size: u32) -> Option<image::DynamicImage> {
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
+
             if done && tmp.exists() {
                 break;
             }

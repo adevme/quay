@@ -91,6 +91,7 @@ pub fn list_dir(path: &Path) -> Result<Vec<Entry>, String> {
     }
     let rd = fs::read_dir(path).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(256);
+
     for de in rd.flatten() {
         let name = de.file_name().to_string_lossy().into_owned();
         let p = de.path();
@@ -128,10 +129,12 @@ pub fn dir_mtime(path: &Path) -> Option<SystemTime> {
 
 pub fn unique_name(dir: &Path, name: &str) -> PathBuf {
     let first = dir.join(name);
+
     if !first.exists() && fs::symlink_metadata(&first).is_err() {
         return first;
     }
     let (stem, ext) = split_ext(name);
+
     for n in 1.. {
         let candidate = if n == 1 {
             format!("{stem} (copy){ext}")
@@ -139,6 +142,7 @@ pub fn unique_name(dir: &Path, name: &str) -> PathBuf {
             format!("{stem} (copy {n}){ext}")
         };
         let p = dir.join(candidate);
+
         if fs::symlink_metadata(&p).is_err() {
             return p;
         }
@@ -173,6 +177,7 @@ fn file_name(p: &Path) -> String {
 
 fn remove(p: &Path) -> std::io::Result<()> {
     let md = fs::symlink_metadata(p)?;
+
     if md.is_dir() {
         fs::remove_dir_all(p)
     } else {
@@ -194,11 +199,13 @@ pub fn delete(paths: &[PathBuf]) -> Result<usize, String> {
 
 pub fn rename(path: &Path, new_name: &str) -> Result<String, String> {
     let new_name = new_name.trim();
+
     if new_name.is_empty() || new_name.contains('/') || (cfg!(windows) && new_name.contains('\\')) {
         return Err("Invalid name".into());
     }
     let dir = path.parent().ok_or("No parent folder")?;
     let target = dir.join(new_name);
+
     if target != path && fs::symlink_metadata(&target).is_ok() {
         return Err(format!("\"{new_name}\" already exists"));
     }
@@ -209,6 +216,7 @@ pub fn rename(path: &Path, new_name: &str) -> Result<String, String> {
 pub fn new_folder(dir: &Path) -> Result<String, String> {
     let mut name = "New Folder".to_string();
     let mut n = 2;
+
     while fs::symlink_metadata(dir.join(&name)).is_ok() {
         name = format!("New Folder {n}");
         n += 1;
@@ -219,15 +227,18 @@ pub fn new_folder(dir: &Path) -> Result<String, String> {
 
 pub fn human_size(n: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+
     if n < 1024 {
         return format!("{n} B");
     }
     let mut v = n as f64;
     let mut i = 0;
+
     while v >= 1024.0 && i < U.len() - 1 {
         v /= 1024.0;
         i += 1;
     }
+
     if v < 10.0 {
         format!("{v:.1} {}", U[i])
     } else {
@@ -240,6 +251,7 @@ pub fn human_time(t: Option<SystemTime>) -> String {
     let Some(t) = t else { return String::new() };
     let dt: DateTime<Local> = t.into();
     let now = Local::now();
+
     if dt.date_naive() == now.date_naive() {
         format!("Today {}", dt.format("%H:%M"))
     } else if (now.date_naive() - dt.date_naive()).num_days() == 1 {
@@ -268,9 +280,11 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let mut list: Vec<String> = Vec::new();
+
         if let Ok(t) = std::env::var("TERMINAL") {
             list.push(t);
         }
+
         for t in [
             "foot",
             "kitty",
@@ -284,6 +298,7 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
         ] {
             list.push(t.into());
         }
+
         for t in list {
             if Command::new(&t)
                 .current_dir(dir)
@@ -342,6 +357,7 @@ fn tree_size(p: &Path) -> u64 {
     let Ok(md) = fs::symlink_metadata(p) else {
         return 0;
     };
+
     if md.is_dir() {
         fs::read_dir(p)
             .map(|rd| rd.flatten().map(|d| tree_size(&d.path())).sum())
@@ -356,13 +372,16 @@ pub fn dir_stats(p: &Path, stop: &AtomicBool) -> (u64, u64, u64) {
     let mut dirs = 0;
     let mut bytes = 0;
     let mut stack = vec![p.to_path_buf()];
+
     while let Some(d) = stack.pop() {
         if stop.load(Ordering::Relaxed) {
             break;
         }
         let Ok(rd) = fs::read_dir(&d) else { continue };
+
         for e in rd.flatten() {
             let Ok(md) = e.metadata() else { continue };
+
             if md.is_dir() {
                 dirs += 1;
                 stack.push(e.path());
@@ -385,9 +404,11 @@ fn copy_file(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
         if p.cancelled() {
             drop(to);
             let _ = fs::remove_file(dst);
+
             return Err(std::io::Error::other("Cancelled"));
         }
         let n = from.read(&mut buf)?;
+
         if n == 0 {
             break;
         }
@@ -395,6 +416,7 @@ fn copy_file(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
         p.done.fetch_add(n as u64, Ordering::Relaxed);
     }
     let _ = to.set_permissions(md.permissions());
+
     if let Ok(m) = md.modified() {
         let _ = to.set_modified(m);
     }
@@ -406,6 +428,7 @@ fn copy_tree(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
         return Err(std::io::Error::other("Cancelled"));
     }
     let md = fs::symlink_metadata(src)?;
+
     if md.file_type().is_symlink() {
         let target = fs::read_link(src)?;
         #[cfg(unix)]
@@ -418,10 +441,13 @@ fn copy_tree(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
                 std::os::windows::fs::symlink_file(target, dst)?;
             }
         }
+
         return Ok(());
     }
+
     if md.is_dir() {
         fs::create_dir(dst)?;
+
         for e in fs::read_dir(src)? {
             let e = e?;
             copy_tree(&e.path(), &dst.join(e.file_name()), p)?;
@@ -442,18 +468,21 @@ pub fn transfer(
     let total: u64 = srcs.iter().map(|s| tree_size(s)).sum();
     p.total.store(total, Ordering::Relaxed);
     let mut out = Vec::new();
+
     for src in srcs {
         if p.cancelled() {
             return Err("Cancelled".into());
         }
         let name = file_name(src);
         *p.current.lock().unwrap() = name.clone();
+
         if cut && src.parent() == Some(dest) {
             continue;
         }
         guard_into_self(src, dest)?;
         let mut target = dest.join(&name);
         let exists = fs::symlink_metadata(&target).is_ok();
+
         if exists {
             if src.parent() == Some(dest) {
                 target = unique_name(dest, &name);
@@ -471,17 +500,20 @@ pub fn transfer(
             }
         }
         let size = tree_size(src);
+
         if cut && fs::rename(src, &target).is_ok() {
             p.done.fetch_add(size, Ordering::Relaxed);
         } else {
             copy_tree(src, &target, p).map_err(|e| {
                 let _ = remove(&target);
+
                 if e.to_string() == "Cancelled" {
                     "Cancelled".to_string()
                 } else {
                     format!("{name}: {e}")
                 }
             })?;
+
             if cut {
                 remove(src).map_err(|e| format!("{name}: {e}"))?;
             }
@@ -499,6 +531,7 @@ pub fn move_back(from: &Path, to: &Path) -> Result<(), String> {
     if fs::symlink_metadata(to).is_ok() {
         return Err(format!("{} already exists", to.display()));
     }
+
     if fs::rename(from, to).is_ok() {
         return Ok(());
     }
@@ -558,6 +591,7 @@ pub fn list_trash() -> Result<Vec<Entry>, String> {
     let items = trash::os_limited::list().map_err(|e| e.to_string())?;
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out = Vec::with_capacity(items.len());
+
     for it in items {
         let base = it.name.to_string_lossy().into_owned();
         let n = seen.entry(base.clone()).or_insert(0);

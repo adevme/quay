@@ -41,6 +41,7 @@ const PAD: f32 = 4.0;
 
 fn main() -> iced::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
+
     if let Some(cmd) = args.first().map(String::as_str)
         && matches!(cmd, "--install" | "--uninstall" | "--version" | "--help")
     {
@@ -57,6 +58,7 @@ fn main() -> iced::Result {
                 std::process::exit(1);
             }
         }
+
         return Ok(());
     }
     let start: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -330,6 +332,7 @@ impl Win {
                         .cmp(b.kind.label())
                         .then_with(|| natural_cmp(&a.lower, &b.lower)),
                 };
+
                 if asc { o } else { o.reverse() }
             })
         });
@@ -439,6 +442,7 @@ impl Win {
         let Some(&i) = self.visible.get(vi) else {
             return false;
         };
+
         if !self.selected.contains(&self.entries[i].name) {
             return false;
         }
@@ -455,6 +459,7 @@ impl Win {
     fn entry_at(&self, p: Point) -> Option<usize> {
         let c = self.to_content(p);
         let top = self.content_top();
+
         if p.y < top || p.y > self.size.height - STATUS_H || c.x < 0.0 || c.y < 0.0 {
             return None;
         }
@@ -462,6 +467,7 @@ impl Win {
             View::List => (c.y / self.row_h()) as usize,
             View::Grid => {
                 let col = (c.x / self.tile_w()) as usize;
+
                 if col >= self.cols() {
                     return None;
                 }
@@ -490,6 +496,7 @@ impl Win {
         if !self.dragging_items() {
             return None;
         }
+
         if let Some(p) = &self.drop_place {
             return Some(p.clone());
         }
@@ -521,16 +528,20 @@ impl Win {
             .and_then(|d| d.item)
             .is_some_and(|vi| self.grabs_item(vi, pressed));
         let Some(d) = &mut self.drag else { return };
+
         if !d.active {
             d.start = pressed;
+
             if (cur.x - d.start.x).abs() + (cur.y - d.start.y).abs() < 6.0 {
                 return;
             }
             d.active = true;
         }
+
         if d.moving {
             return;
         }
+
         if grab && d.item.is_some() {
             d.moving = true;
             return;
@@ -545,6 +556,7 @@ impl Win {
                 let rh = self.row_h();
                 let a = (y0 / rh).floor() as usize;
                 let b = ((y1 / rh).ceil() as usize).min(n);
+
                 for vi in a.min(n)..b {
                     sel.insert(self.entries[self.visible[vi]].name.clone());
                     last = Some(vi);
@@ -556,9 +568,11 @@ impl Win {
                 let c1 = ((x1.max(0.0) / tw).ceil() as usize).min(cols);
                 let r0 = (y0 / th).floor() as usize;
                 let r1 = (y1 / th).ceil() as usize;
+
                 for r in r0..r1 {
                     for c in c0..c1 {
                         let vi = r * cols + c;
+
                         if vi < n {
                             sel.insert(self.entries[self.visible[vi]].name.clone());
                             last = Some(vi);
@@ -568,6 +582,7 @@ impl Win {
             }
         }
         self.selected = sel;
+
         if last.is_some() {
             self.cursor = last;
         }
@@ -607,6 +622,7 @@ impl Win {
 
         // By default Name fills the space left by the metadata that fits.
         let mut auto_name = available - size - 20.0;
+
         for width in [modified, kind] {
             if auto_name - width - 10.0 < 260.0 {
                 break;
@@ -619,6 +635,7 @@ impl Win {
             .min((available - 48.0 * zoom - 20.0).max(0.0));
         let mut remaining = available - name - 10.0;
         let mut widths = [name, 0.0, 0.0, 0.0];
+
         for (i, (desired, minimum)) in [(size, 48.0), (modified, 80.0), (kind, 48.0)]
             .into_iter()
             .enumerate()
@@ -661,6 +678,7 @@ impl Win {
             self.selected.clear();
         }
         let (a, b) = if from <= to { (from, to) } else { (to, from) };
+
         for vi in a..=b {
             let n = self.entry(vi).name.clone();
             self.selected.insert(n);
@@ -718,6 +736,7 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
                 let tx = dx.iter().skip_while(|&&c| c == b'0').count();
                 let ty = dy.iter().skip_while(|&&c| c == b'0').count();
                 let o = tx.cmp(&ty).then_with(|| dx[nx - tx..].cmp(&dy[ny - ty..]));
+
                 if o != Ordering::Equal {
                     return o;
                 }
@@ -906,6 +925,7 @@ impl App {
                 }
             })
             .collect();
+
         if paths.is_empty() {
             paths.push(home());
         }
@@ -930,9 +950,11 @@ impl App {
         let mut w = Win::new(path, self.counter);
         w.zoom = self.config.zoom;
         w.show_hidden = self.config.hidden;
+
         if self.config.grid {
             w.view = View::Grid;
         }
+
         if let Some(last) = self.windows.values().last() {
             w.sidebar_open = last.sidebar_open;
             w.view = last.view;
@@ -1008,12 +1030,14 @@ impl App {
                 let Some(w) = self.windows.get_mut(&id) else {
                     return Task::none();
                 };
+
                 if w.column_resize.take().is_some() {
                     return Task::none();
                 }
                 let target = w.drop_target();
                 let moving = w.dragging_items();
                 let dragged = w.drag.as_ref().is_some_and(|d| d.active);
+
                 if let Some(vi) = w.collapse_to.take()
                     && !dragged
                     && vi < w.visible.len()
@@ -1026,9 +1050,11 @@ impl App {
                     || w.mouse.y < 0.0
                     || w.mouse.x > w.size.width
                     || w.mouse.y > w.size.height;
+
                 if moving && outside {
                     let paths = w.selection_paths();
                     let m = w.modifiers;
+
                     if !paths.is_empty() {
                         self.handoff = Some(Handoff {
                             from: id,
@@ -1038,15 +1064,18 @@ impl App {
                             mv: m.shift(),
                         });
                     }
+
                     return Task::none();
                 }
                 let (Some(dest), true) = (target, moving) else {
                     return Task::none();
                 };
+
                 if fsops::is_trash(&dest) {
                     return self.update_win(id, Msg::Trash);
                 }
                 let paths = w.selection_paths();
+
                 if paths.is_empty() {
                     return Task::none();
                 }
@@ -1073,6 +1102,7 @@ impl App {
                             .filter(|e| e.is_dir && !h.paths.contains(&e.path))
                             .map(|e| e.path.clone())
                             .unwrap_or_else(|| w.path.clone());
+
                         if fsops::is_trash(&dest) {
                             return Task::perform(
                                 blocking(move || fsops::trash(&h.paths)),
@@ -1099,11 +1129,14 @@ impl App {
                         } else {
                             fsops::same_device(&h.paths[0], &dest)
                         };
+
                         return self.start_transfer(id, h.paths, dest, cut);
                     }
                 }
+
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.mouse = p;
+
                     if let Some(resize) = w.column_resize {
                         let i = resize.key as usize;
                         let zoom = w.text_z();
@@ -1140,6 +1173,7 @@ impl App {
             }
             Message::Closed(id) => {
                 self.windows.remove(&id);
+
                 if self.windows.is_empty() {
                     iced::exit()
                 } else {
@@ -1148,10 +1182,12 @@ impl App {
             }
             Message::Tick => {
                 self.ticks += 1;
+
                 if self.ticks % 4 == 0 {
                     self.devices = places::devices();
                 }
                 let mut tasks = Vec::new();
+
                 for (&id, w) in self.windows.iter_mut() {
                     if w.checking || w.loading || !w.loaded_once {
                         continue;
@@ -1177,6 +1213,7 @@ impl App {
             Message::ThumbDone(p, h) => {
                 if h.is_some() {
                     self.thumb_order.push_back(p.clone());
+
                     while self.thumb_order.len() > 1500 {
                         if let Some(old) = self.thumb_order.pop_front() {
                             self.thumbs.remove(&old);
@@ -1190,15 +1227,18 @@ impl App {
                 if r.is_ok() && clear_clip {
                     self.clip = None;
                 }
+
                 if r.is_ok()
                     && let Some(u) = undo
                 {
                     self.undo.push(u);
                 }
+
                 if let Some(w) = self.windows.get_mut(&id) {
                     match r {
                         Ok(s) => {
                             w.status = Some((s, false));
+
                             if let Some(n) = select {
                                 w.pending_select = Some(n);
                             }
@@ -1242,6 +1282,7 @@ impl App {
                     if let Some(w) = self.windows.get_mut(&id) {
                         w.status = Some(("Nothing to undo".into(), false));
                     }
+
                     return Task::none();
                 };
                 Task::perform(blocking(move || undo(u)), move |r| {
@@ -1256,6 +1297,7 @@ impl App {
         let Some(w) = self.windows.get_mut(&id) else {
             return Task::none();
         };
+
         if let Msg::Press(vi)
         | Msg::Activate(vi)
         | Msg::Middle(vi)
@@ -1295,12 +1337,14 @@ impl App {
                 w.cursor = keep_cursor.and_then(|n| w.index_of(&n));
                 w.anchor = w.cursor;
                 let mut task = Task::none();
+
                 if let Some(n) = w.pending_select.take()
                     && let Some(vi) = w.index_of(&n)
                 {
                     w.select_only(vi);
                     task = w.reveal(vi);
                 }
+
                 if let Some(n) = w.pending_rename.take()
                     && let Some(vi) = w.index_of(&n)
                 {
@@ -1317,6 +1361,7 @@ impl App {
             }
             Msg::Checked(mt) => {
                 w.checking = false;
+
                 if mt != w.mtime && w.rename.is_none() {
                     return self.load(id);
                 }
@@ -1362,11 +1407,13 @@ impl App {
                 w.rename = None;
                 w.path_edit = None;
                 let m = w.modifiers;
+
                 if m.shift() {
                     let a = w.anchor.unwrap_or(vi);
                     w.select_range(a, vi, m.command());
                 } else if m.command() {
                     let n = w.entry(vi).name.clone();
+
                     if !w.selected.remove(&n) {
                         w.selected.insert(n);
                     }
@@ -1378,6 +1425,7 @@ impl App {
                 } else {
                     w.select_only(vi);
                 }
+
                 if !m.shift() {
                     w.start_drag(m.command(), (!m.command()).then_some(vi));
                 }
@@ -1392,6 +1440,7 @@ impl App {
             }
             Msg::Middle(vi) => {
                 let e = w.entry(vi);
+
                 if e.is_dir {
                     let p = e.path.clone();
                     return self.open_window(p);
@@ -1413,6 +1462,7 @@ impl App {
                 w.menu = None;
                 w.rename = None;
                 w.path_edit = None;
+
                 if !w.modifiers.command() && !w.modifiers.shift() {
                     w.selected.clear();
                 }
@@ -1473,6 +1523,7 @@ impl App {
                 } else {
                     PathBuf::from(s)
                 };
+
                 if p.is_dir() {
                     self.navigate(id, p, true)
                 } else if p.is_file() {
@@ -1526,9 +1577,11 @@ impl App {
                     mouse::ScrollDelta::Lines { y, .. } => y,
                     mouse::ScrollDelta::Pixels { y, .. } => y / 40.0,
                 };
+
                 if w.zoom_acc.abs() >= 1.0 {
                     let step = w.zoom_acc.signum() as i32;
                     w.zoom_acc = 0.0;
+
                     return w.set_zoom(step);
                 }
                 Task::none()
@@ -1558,6 +1611,7 @@ impl App {
             Msg::OpenSelection => {
                 w.menu = None;
                 let sel: Vec<Entry> = w.selection().into_iter().cloned().collect();
+
                 if sel.len() == 1 {
                     return self.open_entry(id, &sel[0]);
                 }
@@ -1577,6 +1631,7 @@ impl App {
             }
             Msg::Terminal(p) => {
                 w.menu = None;
+
                 if let Err(e) = fsops::open_terminal(&p) {
                     w.status = Some((e, true));
                 }
@@ -1585,6 +1640,7 @@ impl App {
             Msg::Copy | Msg::Cut => {
                 w.menu = None;
                 let paths = w.selection_paths();
+
                 if paths.is_empty() {
                     return Task::none();
                 }
@@ -1612,6 +1668,7 @@ impl App {
             Msg::Trash => {
                 w.menu = None;
                 let paths = w.selection_paths();
+
                 if paths.is_empty() {
                     return Task::none();
                 }
@@ -1629,6 +1686,7 @@ impl App {
             Msg::AskDelete => {
                 w.menu = None;
                 let paths = w.selection_paths();
+
                 if !paths.is_empty() {
                     w.confirm = Some(paths);
                 }
@@ -1638,6 +1696,7 @@ impl App {
                 let Some(paths) = w.confirm.take() else {
                     return Task::none();
                 };
+
                 if fsops::is_trash(&w.path) {
                     let ids: Option<Vec<std::ffi::OsString>> =
                         if paths.len() == 1 && fsops::is_trash(&paths[0]) {
@@ -1650,6 +1709,7 @@ impl App {
                                     .collect(),
                             )
                         };
+
                     return Task::perform(
                         blocking(move || fsops::purge(ids.as_deref())),
                         move |r| {
@@ -1680,6 +1740,7 @@ impl App {
             Msg::RenameStart => {
                 w.menu = None;
                 let sel = w.selection();
+
                 if sel.len() != 1 {
                     return Task::none();
                 }
@@ -1704,6 +1765,7 @@ impl App {
                 let Some((old, new)) = w.rename.take() else {
                     return Task::none();
                 };
+
                 if old == new || new.trim().is_empty() {
                     return Task::none();
                 }
@@ -1757,10 +1819,12 @@ impl App {
             }
             Msg::AddBookmark(p) => {
                 w.menu = None;
+
                 if !self.bookmarks.contains(&p) {
                     self.bookmarks.push(p.clone());
                     places::save_bookmarks(&self.bookmarks);
                 }
+
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.status = Some((format!("Bookmarked {}", display_name(&p)), false));
                 }
@@ -1774,6 +1838,7 @@ impl App {
             }
             Msg::Quick => {
                 w.menu = None;
+
                 if w.quick.is_some() {
                     w.quick = None;
                     return Task::none();
@@ -1791,6 +1856,7 @@ impl App {
             Msg::OpenWith => {
                 w.menu = None;
                 let sel = w.selection();
+
                 if sel.len() != 1 {
                     return Task::none();
                 }
@@ -1800,6 +1866,7 @@ impl App {
                     if let Err(e) = apps::system_picker(&path) {
                         w.status = Some((e, true));
                     }
+
                     return Task::none();
                 }
                 #[cfg(not(windows))]
@@ -1809,6 +1876,7 @@ impl App {
                     let (rec, others): (Vec<usize>, Vec<usize>) =
                         (0..list.len()).partition(|&i| apps::handles(&list[i], &mime));
                     let all = rec.is_empty();
+
                     if let Some(w) = self.windows.get_mut(&id) {
                         w.open_with = Some(OpenWith {
                             path,
@@ -1828,6 +1896,7 @@ impl App {
                 let Some(app) = self.desktop_apps.as_ref().and_then(|l| l.get(i)).cloned() else {
                     return Task::none();
                 };
+
                 if let Err(e) = apps::launch(&app, &ow.path)
                     && let Some(w) = self.windows.get_mut(&id)
                 {
@@ -1848,6 +1917,7 @@ impl App {
                     .iter()
                     .filter_map(|e| e.trash_id.clone())
                     .collect();
+
                 if ids.is_empty() {
                     return Task::none();
                 }
@@ -1880,6 +1950,7 @@ impl App {
                 let (props, dirs) = build_props(&w.path, &sel);
                 let stop = props.stop.clone();
                 w.props = Some(props);
+
                 if dirs.is_empty() {
                     return Task::none();
                 }
@@ -1888,6 +1959,7 @@ impl App {
                 Task::perform(
                     blocking(move || {
                         let mut t = (files_n, 0u64, files_bytes);
+
                         for d in &dirs {
                             let (f, dd, b) = fsops::dir_stats(d, &stop);
                             t.0 += f;
@@ -1902,10 +1974,12 @@ impl App {
             Msg::PropsCounted(files, dirs, bytes) => {
                 if let Some(p) = &mut w.props {
                     p.counting = false;
+
                     for (k, v) in p.rows.iter_mut() {
                         if k == "Size" {
                             *v = format!("{} ({} bytes)", fsops::human_size(bytes), group(bytes));
                         }
+
                         if k == "Contains" {
                             *v = format!(
                                 "{} file{}, {} folder{}",
@@ -1977,6 +2051,7 @@ impl App {
         cut: bool,
     ) -> Task<Message> {
         let names = fsops::clashes(&srcs, &dest);
+
         if !names.is_empty() {
             if let Some(w) = self.windows.get_mut(&id) {
                 w.clash = Some(Pending {
@@ -1986,6 +2061,7 @@ impl App {
                     names,
                 });
             }
+
             return Task::none();
         }
         self.run_transfer(id, srcs, dest, cut, fsops::Conflict::KeepBoth)
@@ -2024,12 +2100,15 @@ impl App {
         let Some(w) = self.windows.get_mut(&id) else {
             return Task::none();
         };
+
         if let Some(name) = p.to_str().and_then(|s| s.strip_prefix("\0rename:")) {
             w.pending_rename = Some(name.to_string());
             let made = w.path.join(name);
             self.undo.push(Undo::Created(made));
+
             return self.load(id);
         }
+
         if push && p != w.path {
             let cur = std::mem::replace(&mut w.path, p.clone());
             w.back.push(cur);
@@ -2054,8 +2133,10 @@ impl App {
             if let Some(w) = self.windows.get_mut(&id) {
                 w.status = Some(("Restore it first to open it".into(), false));
             }
+
             return Task::none();
         }
+
         if e.is_dir {
             return self.navigate(id, e.path.clone(), true);
         }
@@ -2117,17 +2198,22 @@ impl App {
             } else {
                 w.selected.clear();
             }
+
             return Task::none();
         }
+
         if w.confirm.is_some() {
             if let Key::Named(Named::Enter) = key {
                 return self.update_win(id, Msg::ConfirmDelete);
             }
+
             return Task::none();
         }
+
         if captured {
             return Task::none();
         }
+
         if w.quick.is_some() {
             match key.as_ref() {
                 Key::Named(Named::Space) => {
@@ -2135,6 +2221,7 @@ impl App {
                 }
                 Key::Named(Named::Enter) => {
                     w.quick = None;
+
                     return self.update_win(id, Msg::OpenSelection);
                 }
                 Key::Named(
@@ -2152,10 +2239,12 @@ impl App {
                         _ => key.clone(),
                     };
                     let mv = self.move_cursor(id, k, Modifiers::default());
+
                     return Task::batch([mv, self.quick_load(id)]);
                 }
                 _ => {}
             }
+
             return Task::none();
         }
 
@@ -2166,6 +2255,7 @@ impl App {
                 "n" if m.shift() => Some(Msg::NewFolder),
                 "n" => {
                     let p = w.path.clone();
+
                     return self.open_window(p);
                 }
                 "w" => return window::close(id),
@@ -2179,6 +2269,7 @@ impl App {
                         .iter()
                         .map(|&i| w.entries[i].name.clone())
                         .collect();
+
                     return Task::none();
                 }
                 "c" if m.shift() => Some(Msg::CopyPath),
@@ -2222,20 +2313,24 @@ impl App {
             }
             _ => None,
         };
+
         if let Some(msg) = msg {
             return self.update(wm(msg));
         }
+
         if !ctrl
             && !m.alt()
             && let Some(t) = txt.filter(|t| !t.chars().any(char::is_control) && !t.is_empty())
         {
             let w = self.windows.get_mut(&id).unwrap();
+
             if w.typeahead.1.elapsed() > Duration::from_millis(900) {
                 w.typeahead.0.clear();
             }
             w.typeahead.0.push_str(&t.to_lowercase());
             w.typeahead.1 = Instant::now();
             let q = w.typeahead.0.clone();
+
             if let Some(vi) = w
                 .visible
                 .iter()
@@ -2253,6 +2348,7 @@ impl App {
             return Task::none();
         };
         let n = w.visible.len();
+
         if n == 0 {
             return Task::none();
         }
@@ -2278,6 +2374,7 @@ impl App {
             _ => return Task::none(),
         }
         .clamp(0, last) as usize;
+
         if m.shift() {
             let a = w.anchor.unwrap_or(next);
             w.anchor = Some(a);
@@ -2321,6 +2418,7 @@ impl App {
         .height(Fill);
 
         let mut layers: Vec<Element<'_, Message>> = vec![body.into()];
+
         if w.dragging_items() {
             let n = w.selected.len();
             let target = w.drop_target();
@@ -2345,6 +2443,7 @@ impl App {
                 .into(),
             );
         }
+
         if let Some((p, s)) = w.band() {
             layers.push(
                 pin(container(space())
@@ -2356,21 +2455,27 @@ impl App {
                 .into(),
             );
         }
+
         if let Some(menu) = &w.menu {
             layers.push(self.menu(id, w, menu));
         }
+
         if let Some(paths) = &w.confirm {
             layers.push(confirm_dialog(id, paths));
         }
+
         if let Some(p) = &w.clash {
             layers.push(clash_dialog(id, p));
         }
+
         if let Some(p) = &w.props {
             layers.push(props_dialog(id, p));
         }
+
         if let (Some(ow), Some(list)) = (&w.open_with, &self.desktop_apps) {
             layers.push(open_with_dialog(id, ow, list));
         }
+
         if let Some(q) = &w.quick {
             layers.push(quick_view(id, q));
         }
@@ -2390,6 +2495,7 @@ impl App {
             )
         };
         col = section(col, "PLACES");
+
         for p in &self.places {
             col = col.push(place_button(id, w, &p.name, &p.path, p.icon, false));
         }
@@ -2402,11 +2508,14 @@ impl App {
             false,
         ));
         col = section(col, "DEVICES");
+
         for p in &self.devices {
             col = col.push(place_button(id, w, &p.name, &p.path, p.icon, false));
         }
+
         if !self.bookmarks.is_empty() || !self.gtk_bookmarks.is_empty() {
             col = section(col, "BOOKMARKS");
+
             for b in &self.gtk_bookmarks {
                 col = col.push(place_button(
                     id,
@@ -2417,6 +2526,7 @@ impl App {
                     false,
                 ));
             }
+
             for b in &self.bookmarks {
                 if self.gtk_bookmarks.contains(b) {
                     continue;
@@ -2559,6 +2669,7 @@ impl App {
 
     fn files<'a>(&'a self, id: window::Id, w: &'a Win) -> Element<'a, Message> {
         let wm = move |m: Msg| self_msg(id, m);
+
         if let Some(e) = &w.error {
             return container(
                 column![
@@ -2571,12 +2682,14 @@ impl App {
             .center(Fill)
             .into();
         }
+
         if w.loaded_once && w.visible.is_empty() {
             let msg = if !w.filter.is_empty() {
                 "No matches"
             } else {
                 "This folder is empty"
             };
+
             return mouse_area(container(text(msg).size(14).color(style::MUTED)).center(Fill))
                 .on_press(wm(Msg::BgPress))
                 .on_right_press(wm(Msg::BgMenu))
@@ -2593,6 +2706,7 @@ impl App {
                     .min(n);
                 let last = (first + (vh / w.row_h()).ceil() as usize + 12).min(n);
                 let mut col = column![space().height(first as f32 * w.row_h())];
+
                 for vi in first..last {
                     col = col.push(self.list_row(id, w, vi, widths));
                 }
@@ -2610,8 +2724,10 @@ impl App {
                     .min(rows);
                 let last = (first + (vh / w.tile_h()).ceil() as usize + 4).min(rows);
                 let mut col = column![space().height(first as f32 * w.tile_h())];
+
                 for r in first..last {
                     let mut line = row![];
+
                     for vi in r * cols..((r + 1) * cols).min(n) {
                         line = line.push(self.tile(id, w, vi));
                     }
@@ -2816,6 +2932,7 @@ impl App {
                     w.entries.iter().filter(|e| e.hidden).count()
                 };
                 let mut s = format!("{} item{}", w.visible.len(), plural(w.visible.len()));
+
                 if hidden > 0 {
                     s.push_str(&format!(" · {hidden} hidden"));
                 }
@@ -2823,6 +2940,7 @@ impl App {
             }
             1 => {
                 let e = sel[0];
+
                 if e.is_dir {
                     format!(
                         "\"{}\" · folder · {}",
@@ -2964,9 +3082,11 @@ impl App {
                     Some(wm(Msg::OpenSelection)),
                     false,
                 );
+
                 if sel.len() == 1 && !sel[0].is_dir {
                     item(&mut items, "Open With…", "", Some(wm(Msg::OpenWith)), false);
                 }
+
                 if any_dir {
                     item(
                         &mut items,
@@ -2976,6 +3096,7 @@ impl App {
                         false,
                     );
                 }
+
                 if let Some(p) = &dir_path {
                     item(
                         &mut items,
@@ -2988,6 +3109,7 @@ impl App {
                 sep(&mut items, &h);
                 item(&mut items, "Cut", "Ctrl+X", Some(wm(Msg::Cut)), false);
                 item(&mut items, "Copy", "Ctrl+C", Some(wm(Msg::Copy)), false);
+
                 if let Some(p) = &dir_path {
                     item(
                         &mut items,
@@ -3012,6 +3134,7 @@ impl App {
                     Some(wm(Msg::CopyPath)),
                     false,
                 );
+
                 if let Some(p) = &dir_path {
                     item(
                         &mut items,
@@ -3133,6 +3256,7 @@ impl App {
                     paste_ok.then(|| wm(Msg::Paste(p.clone()))),
                     false,
                 );
+
                 if *own {
                     sep(&mut items, &h);
                     item(
@@ -3270,6 +3394,7 @@ fn breadcrumbs<'a>(id: window::Id, path: &Path) -> Element<'a, Message> {
     parts.reverse();
     let n = parts.len();
     let mut r = row![].spacing(0).align_y(Center);
+
     for (i, p) in parts.into_iter().enumerate() {
         let label = if p.parent().is_none() {
             p.display().to_string()
@@ -3286,6 +3411,7 @@ fn breadcrumbs<'a>(id: window::Id, path: &Path) -> Element<'a, Message> {
             .on_enter(self_msg(id, Msg::DropHover(Some(p))))
             .on_exit(self_msg(id, Msg::DropHover(None)));
         r = r.push(b);
+
         if !last && i > 0 {
             r = r.push(text("/").size(13).color(style::MUTED));
         }
@@ -3315,6 +3441,7 @@ fn breadcrumbs<'a>(id: window::Id, path: &Path) -> Element<'a, Message> {
 fn list_header<'a>(id: window::Id, w: &'a Win, widths: [f32; 4]) -> Element<'a, Message> {
     let col = |label: &'a str, key: SortKey, right: bool| -> Element<'a, Message> {
         let mut r = row![text(label).size(12)].spacing(4).align_y(Center);
+
         if w.sort == key {
             let ic = if w.asc {
                 &icons::CHEV_UP
@@ -3517,12 +3644,14 @@ fn undo(u: Undo) -> Result<String, String> {
 
 fn restore_from_trash(paths: &[PathBuf]) -> Result<String, String> {
     let mut best: HashMap<PathBuf, Entry> = HashMap::new();
+
     for e in fsops::list_trash()? {
         if paths.contains(&e.path) && best.get(&e.path).is_none_or(|b| b.modified < e.modified) {
             best.insert(e.path.clone(), e);
         }
     }
     let ids: Vec<std::ffi::OsString> = best.into_values().filter_map(|e| e.trash_id).collect();
+
     if ids.is_empty() {
         return Err("Those items are no longer in the Trash".into());
     }
@@ -3539,6 +3668,7 @@ fn clash_dialog<'a>(id: window::Id, p: &Pending) -> Element<'a, Message> {
         .cloned()
         .collect::<Vec<_>>()
         .join(", ");
+
     if n > 4 {
         list.push_str(&format!(" and {} more", n - 4));
     }
@@ -3591,6 +3721,7 @@ fn clash_dialog<'a>(id: window::Id, p: &Pending) -> Element<'a, Message> {
 fn group(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
+
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i) % 3 == 0 {
             out.push(',');
@@ -3633,6 +3764,7 @@ fn build_props(dir: &Path, sel: &[Entry]) -> (Props, Vec<PathBuf>) {
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "/".into()),
             ));
+
             if let Ok(l) = &lmd
                 && l.file_type().is_symlink()
             {
@@ -3641,6 +3773,7 @@ fn build_props(dir: &Path, sel: &[Entry]) -> (Props, Vec<PathBuf>) {
                     .unwrap_or_default();
                 rows.push(("Link to".into(), target));
             }
+
             if is_dir {
                 rows.push(("Size".into(), "Counting…".into()));
                 rows.push(("Contains".into(), "Counting…".into()));
@@ -3651,9 +3784,11 @@ fn build_props(dir: &Path, sel: &[Entry]) -> (Props, Vec<PathBuf>) {
                     format!("{} ({} bytes)", fsops::human_size(m.len()), group(m.len())),
                 ));
             }
+
             if let Ok(m) = &md {
                 rows.push(("Modified".into(), when(m.modified())));
                 rows.push(("Accessed".into(), when(m.accessed())));
+
                 if let Ok(c) = m.created() {
                     rows.push(("Created".into(), when(Ok(c))));
                 }
@@ -3675,6 +3810,7 @@ fn build_props(dir: &Path, sel: &[Entry]) -> (Props, Vec<PathBuf>) {
                 ),
             ));
             rows.push(("Location".into(), dir.display().to_string()));
+
             if folders.is_empty() {
                 let b: u64 = files.iter().map(|e| e.size).sum();
                 rows.push((
@@ -3702,6 +3838,7 @@ fn build_props(dir: &Path, sel: &[Entry]) -> (Props, Vec<PathBuf>) {
 
 fn props_dialog<'a>(id: window::Id, p: &Props) -> Element<'a, Message> {
     let mut grid = column![].spacing(8);
+
     for (k, v) in &p.rows {
         grid = grid.push(
             row![
@@ -3754,12 +3891,15 @@ fn open_with_dialog<'a>(
             .into()
     };
     let mut col = column![].spacing(1);
+
     if !ow.rec.is_empty() {
         col = col.push(text("Recommended").size(11).color(style::MUTED));
+
         for &i in &ow.rec {
             col = col.push(app_button(i));
         }
     }
+
     if ow.all {
         col = col.push(
             container(text("All apps").size(11).color(style::MUTED)).padding(iced::Padding {
@@ -3767,6 +3907,7 @@ fn open_with_dialog<'a>(
                 ..Default::default()
             }),
         );
+
         for &i in &ow.others {
             col = col.push(app_button(i));
         }
@@ -3817,11 +3958,13 @@ fn quick_content(e: &Entry) -> QuickContent {
             let mut buf = vec![0u8; 256 * 1024];
             let n = std::io::Read::read(&mut f, &mut buf).unwrap_or(0);
             buf.truncate(n);
+
             if n == 0 || buf.iter().take(8192).any(|&b| b == 0) {
                 return QuickContent::Nothing;
             }
             let s = String::from_utf8_lossy(&buf);
             let mut out: String = s.lines().take(600).collect::<Vec<_>>().join("\n");
+
             if n == buf.capacity() || s.lines().count() > 600 {
                 out.push_str("\n…");
             }
