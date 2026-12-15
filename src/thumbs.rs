@@ -1,4 +1,5 @@
 use crate::fsops::{Entry, Kind};
+use crate::privacy::{self, Look};
 use iced::widget::image::Handle;
 use md5::{Digest, Md5};
 use std::path::{Path, PathBuf};
@@ -26,23 +27,29 @@ pub fn supported(e: &Entry) -> bool {
     }
 }
 
-pub async fn make(e: Entry) -> Option<Handle> {
+pub async fn make(e: Entry, look: Look) -> Option<Handle> {
     let _slot = SLOTS.acquire().await.ok()?;
-    tokio::task::spawn_blocking(move || build(&e))
+    tokio::task::spawn_blocking(move || build(&e).map(|t| handle(t, look)))
         .await
         .ok()
         .flatten()
 }
 
-fn build(e: &Entry) -> Option<Handle> {
-    if let Some(h) = from_shared_cache(e) {
-        return Some(h);
+fn handle(t: image::RgbaImage, look: Look) -> Handle {
+    let t = privacy::apply(t, look);
+    let (w, h) = (t.width(), t.height());
+    Handle::from_rgba(w, h, t.into_raw())
+}
+
+fn build(e: &Entry) -> Option<image::RgbaImage> {
+    if let Some(t) = from_shared_cache(e) {
+        return Some(t);
     }
     let own = own_cache_path(e);
     if let Some(p) = &own
-        && let Some(h) = load_png(p)
+        && let Some(t) = load_png(p)
     {
-        return Some(h);
+        return Some(t);
     }
     let img = match e.kind {
         Kind::Video => video_frame(&e.path, SIZE)?,
@@ -60,11 +67,10 @@ fn build(e: &Entry) -> Option<Handle> {
         }
         let _ = t.save_with_format(&p, image::ImageFormat::Png);
     }
-    let (w, h) = (t.width(), t.height());
-    Some(Handle::from_rgba(w, h, t.into_raw()))
+    Some(t)
 }
 
-fn load_png(p: &Path) -> Option<Handle> {
+fn load_png(p: &Path) -> Option<image::RgbaImage> {
     let img = image::open(p).ok()?;
     let img = if img.width() > SIZE || img.height() > SIZE {
         img.thumbnail(SIZE, SIZE)
@@ -72,8 +78,7 @@ fn load_png(p: &Path) -> Option<Handle> {
         img
     }
     .to_rgba8();
-    let (w, h) = (img.width(), img.height());
-    Some(Handle::from_rgba(w, h, img.into_raw()))
+    Some(img)
 }
 
 fn md5_hex(s: &[u8]) -> String {
@@ -95,7 +100,7 @@ fn file_uri(p: &Path) -> Option<String> {
     Some(out)
 }
 
-fn from_shared_cache(e: &Entry) -> Option<Handle> {
+fn from_shared_cache(e: &Entry) -> Option<image::RgbaImage> {
     if cfg!(windows) {
         return None;
     }
@@ -192,7 +197,7 @@ fn video_frame(path: &Path, size: u32) -> Option<image::DynamicImage> {
     img
 }
 
-pub fn big(e: &Entry) -> Option<Handle> {
+pub fn big(e: &Entry, look: Look) -> Option<Handle> {
     let img = match e.kind {
         Kind::Video => video_frame(&e.path, 1280)?,
         _ => image::ImageReader::open(&e.path)
@@ -208,6 +213,5 @@ pub fn big(e: &Entry) -> Option<Handle> {
         img
     }
     .to_rgba8();
-    let (w, h) = (img.width(), img.height());
-    Some(Handle::from_rgba(w, h, img.into_raw()))
+    Some(handle(img, look))
 }

@@ -6,6 +6,7 @@ mod fsops;
 mod icons;
 mod install;
 mod places;
+mod privacy;
 mod style;
 mod thumbs;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -750,7 +751,8 @@ enum Message {
     Tick,
     NewWindow(PathBuf),
     NeedThumb(Box<Entry>),
-    ThumbDone(PathBuf, Option<image::Handle>),
+    ThumbDone(Box<Entry>, privacy::Look, Option<image::Handle>),
+    PrivacyPoll,
     OpDone(
         window::Id,
         Result<String, String>,
@@ -853,6 +855,7 @@ struct App {
     thumb_order: std::collections::VecDeque<PathBuf>,
     counter: u64,
     ticks: u64,
+    privacy: privacy::Look,
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -893,6 +896,7 @@ impl App {
             thumb_order: std::collections::VecDeque::new(),
             counter: 0,
             ticks: 0,
+            privacy: privacy::current(),
         };
         let mut paths: Vec<PathBuf> = start
             .into_iter()
@@ -980,6 +984,7 @@ impl App {
             event::listen_with(on_event),
             window::close_events().map(Message::Closed),
             iced::time::every(Duration::from_millis(1500)).map(|_| Message::Tick),
+            iced::time::every(Duration::from_millis(250)).map(|_| Message::PrivacyPoll),
             if self.jobs.is_empty() {
                 Subscription::none()
             } else {
@@ -1170,11 +1175,36 @@ impl App {
                 if self.thumbs.contains_key(&e.path) {
                     return Task::none();
                 }
-                let p = e.path.clone();
-                self.thumbs.insert(p.clone(), None);
-                Task::perform(thumbs::make(*e), move |h| Message::ThumbDone(p.clone(), h))
+                self.thumbs.insert(e.path.clone(), None);
+                self.thumb_task(*e)
             }
-            Message::ThumbDone(p, h) => {
+            Message::PrivacyPoll => {
+                let now = privacy::current();
+                if now == self.privacy {
+                    return Task::none();
+                }
+                self.privacy = now;
+                self.thumbs.clear();
+                self.thumb_order.clear();
+                let ids: Vec<window::Id> = self
+                    .windows
+                    .iter()
+                    .filter(|(_, w)| w.quick.is_some())
+                    .map(|(&id, _)| id)
+                    .collect();
+                Task::batch(ids.into_iter().map(|id| self.quick_reload(id)))
+            }
+            Message::ThumbDone(e, look, h) => {
+                if look != self.privacy {
+                    return match self.thumbs.get(&e.path) {
+                        None => {
+                            self.thumbs.insert(e.path.clone(), None);
+                            self.thumb_task(*e)
+                        }
+                        Some(_) => Task::none(),
+                    };
+                }
+                let p = e.path.clone();
                 if h.is_some() {
                     self.thumb_order.push_back(p.clone());
                     while self.thumb_order.len() > 1500 {
@@ -1946,7 +1976,33 @@ impl App {
         }
     }
 
+    fn thumb_task(&self, e: Entry) -> Task<Message> {
+        let look = self.privacy;
+        let entry = Box::new(e.clone());
+        Task::perform(thumbs::make(e, look), move |h| {
+            Message::ThumbDone(entry.clone(), look, h)
+        })
+    }
+
+    fn quick_reload(&mut self, id: window::Id) -> Task<Message> {
+        let look = self.privacy;
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        let Some(q) = &mut w.quick else {
+            return Task::none();
+        };
+        let e = q.entry.clone();
+        q.content = None;
+        w.quick_gen += 1;
+        let generation = w.quick_gen;
+        Task::perform(blocking(move || quick_content(&e, look)), move |c| {
+            self_msg(id, Msg::QuickLoaded(generation, c))
+        })
+    }
+
     fn quick_load(&mut self, id: window::Id) -> Task<Message> {
+        let look = self.privacy;
         let Some(w) = self.windows.get_mut(&id) else {
             return Task::none();
         };
@@ -1964,7 +2020,7 @@ impl App {
             entry: e.clone(),
             content: None,
         });
-        Task::perform(blocking(move || quick_content(&e)), move |c| {
+        Task::perform(blocking(move || quick_content(&e, look)), move |c| {
             self_msg(id, Msg::QuickLoaded(generation, c))
         })
     }
@@ -3801,9 +3857,9 @@ fn open_with_dialog<'a>(
     )
 }
 
-fn quick_content(e: &Entry) -> QuickContent {
+fn quick_content(e: &Entry, look: privacy::Look) -> QuickContent {
     match e.kind {
-        Kind::Image | Kind::Video => thumbs::big(e)
+        Kind::Image | Kind::Video => thumbs::big(e, look)
             .map(QuickContent::Image)
             .unwrap_or(QuickContent::Nothing),
         Kind::Folder => QuickContent::Nothing,
