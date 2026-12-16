@@ -865,6 +865,11 @@ fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
+fn child_toward(dir: &Path, from: &Path) -> Option<String> {
+    let first = from.strip_prefix(dir).ok()?.components().next()?;
+    Some(first.as_os_str().to_string_lossy().into_owned())
+}
+
 fn display_name(p: &Path) -> String {
     if fsops::is_trash(p) {
         return "Trash".into();
@@ -1327,9 +1332,7 @@ impl App {
                 let Some(p) = w.back.pop() else {
                     return Task::none();
                 };
-                let cur = std::mem::replace(&mut w.path, p.clone());
-                w.forward.push(cur.clone());
-                w.pending_select = cur.file_name().map(|n| n.to_string_lossy().into_owned());
+                w.forward.push(w.path.clone());
                 self.navigate(id, p, false)
             }
             Msg::Forward => {
@@ -1349,7 +1352,6 @@ impl App {
                 else {
                     return Task::none();
                 };
-                w.pending_select = Some(display_name(&w.path));
                 self.navigate(id, parent, true)
             }
             Msg::Home => self.navigate(id, home(), true),
@@ -1477,8 +1479,11 @@ impl App {
                     self.navigate(id, p, true)
                 } else if p.is_file() {
                     let parent = p.parent().map(Path::to_path_buf).unwrap_or_else(home);
-                    w.pending_select = Some(display_name(&p));
-                    self.navigate(id, parent, true)
+                    let task = self.navigate(id, parent, true);
+                    if let Some(w) = self.windows.get_mut(&id) {
+                        w.pending_select = Some(display_name(&p));
+                    }
+                    task
                 } else {
                     w.status = Some((format!("No such folder: {}", p.display()), true));
                     Task::none()
@@ -2030,12 +2035,14 @@ impl App {
             self.undo.push(Undo::Created(made));
             return self.load(id);
         }
+        let came_from = child_toward(&p, &w.path);
         if push && p != w.path {
             let cur = std::mem::replace(&mut w.path, p.clone());
             w.back.push(cur);
             w.forward.clear();
         }
         w.path = p;
+        w.pending_select = came_from;
         w.selected.clear();
         w.cursor = None;
         w.anchor = None;
