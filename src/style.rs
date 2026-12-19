@@ -273,3 +273,30 @@ pub fn progress(_: &Theme) -> iced::widget::progress_bar::Style {
         border: radius(3.0),
     }
 }
+
+pub fn panel_progress(_: &Theme) -> iced::widget::progress_bar::Style {
+    iced::widget::progress_bar::Style {
+        background: BORDER.into(),
+        bar: ACCENT.into(),
+        border: radius(3.0),
+    }
+}
+
+pub fn panel_button(theme: &Theme, status: button::Status) -> button::Style {
+    let bg = match status {
+        button::Status::Hovered => Some(BORDER.into()),
+        button::Status::Pressed => Some(SIDEBAR.into()),
+        _ => None,
+    };
+    button::Style {
+        background: bg,
+        ..icon_button(theme, status)
+    }
+}
+
+pub fn panel(theme: &Theme) -> container::Style {
+    container::Style {
+        shadow: Shadow::default(),
+        ..menu(theme)
+    }
+}

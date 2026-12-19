@@ -8,6 +8,7 @@ mod install;
 mod places;
 mod style;
 mod thumbs;
+mod transfers;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod xdgtrash;
 
@@ -103,13 +104,6 @@ struct Drag {
     moving: bool,
 }
 
-struct Job {
-    id: u64,
-    cut: bool,
-    count: usize,
-    progress: std::sync::Arc<fsops::Progress>,
-}
-
 #[derive(Debug, Clone)]
 enum Undo {
     Rename(PathBuf, PathBuf),
@@ -196,6 +190,7 @@ struct Win {
     menu: Option<Menu>,
     confirm: Option<Vec<PathBuf>>,
     clash: Option<Pending>,
+    transfers: Option<transfers::Panel>,
     props: Option<Props>,
     open_with: Option<OpenWith>,
     quick: Option<Quick>,
@@ -256,6 +251,7 @@ impl Win {
             menu: None,
             confirm: None,
             clash: None,
+            transfers: None,
             props: None,
             open_with: None,
             quick: None,
@@ -480,6 +476,18 @@ impl Win {
                 .get(vi)
                 .and_then(|&i| self.entries.get(i))
                 .is_some_and(|e| e.is_dir && !self.selected.contains(&e.name))
+    }
+
+    fn dialog_open(&self) -> bool {
+        self.confirm.is_some()
+            || self.clash.is_some()
+            || self.props.is_some()
+            || self.open_with.is_some()
+            || self.quick.is_some()
+    }
+
+    fn panel(&self) -> Option<&transfers::Panel> {
+        self.transfers.as_ref().filter(|_| !self.dialog_open())
     }
 
     fn dragging_items(&self) -> bool {
@@ -832,6 +840,9 @@ enum Msg {
     PropsCounted(u64, u64, u64),
     CloseProps,
     CancelClash,
+    ShowTransfers,
+    HideTransfers,
+    GrabTransfers,
     DropHover(Option<PathBuf>),
     CloseMenu,
 }
@@ -839,8 +850,7 @@ enum Msg {
 struct App {
     handoff: Option<Handoff>,
     desktop_apps: Option<Vec<apps::DesktopApp>>,
-    jobs: Vec<Job>,
-    job_seq: u64,
+    jobs: transfers::Jobs,
     undo: Vec<Undo>,
     config: config::Config,
     windows: BTreeMap<window::Id, Win>,
@@ -879,8 +889,7 @@ impl App {
         let mut app = App {
             handoff: None,
             desktop_apps: None,
-            jobs: Vec::new(),
-            job_seq: 0,
+            jobs: transfers::Jobs::default(),
             undo: Vec::new(),
             config: config::load(),
             windows: BTreeMap::new(),
@@ -1011,6 +1020,9 @@ impl App {
                 if w.column_resize.take().is_some() {
                     return Task::none();
                 }
+                if w.transfers.as_mut().is_some_and(|t| t.release()) {
+                    return Task::none();
+                }
                 let target = w.drop_target();
                 let moving = w.dragging_items();
                 let dragged = w.drag.as_ref().is_some_and(|d| d.active);
@@ -1069,6 +1081,10 @@ impl App {
                         w.mouse = p;
                         let dest = w
                             .entry_at(p)
+                            .filter(|_| {
+                                !w.panel()
+                                    .is_some_and(|t| t.covers(p, self.jobs.shown(), w.size))
+                            })
                             .map(|vi| w.entry(vi))
                             .filter(|e| e.is_dir && !h.paths.contains(&e.path))
                             .map(|e| e.path.clone())
@@ -1104,6 +1120,9 @@ impl App {
                 }
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.mouse = p;
+                    if w.transfers.as_mut().is_some_and(|t| t.drag(p)) {
+                        return Task::none();
+                    }
                     if let Some(resize) = w.column_resize {
                         let i = resize.key as usize;
                         let zoom = w.text_z();
@@ -1121,6 +1140,9 @@ impl App {
             Message::Unfocused(id) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.column_resize = None;
+                    if let Some(t) = &mut w.transfers {
+                        t.release();
+                    }
                 }
                 Task::none()
             }
@@ -1209,7 +1231,6 @@ impl App {
                 self.reload_all()
             }
             Message::JobDone(job, id, r, cut) => {
-                self.jobs.retain(|j| j.id != job);
                 let (status, select, undo) = match r {
                     Ok(moved) => {
                         let n = moved.len();
@@ -1224,19 +1245,25 @@ impl App {
                     }
                     Err(e) => (Err(e), None, None),
                 };
+                self.jobs.finish(job, Instant::now(), status.clone());
                 self.update(Message::OpDone(id, status, select, cut, undo))
             }
             Message::CancelJob(job) => {
-                for j in &self.jobs {
-                    if j.id == job {
-                        j.progress
-                            .cancel
-                            .store(true, std::sync::atomic::Ordering::Relaxed);
+                self.jobs.cancel(job);
+                Task::none()
+            }
+            Message::JobTick => {
+                let open = self.jobs.tick(Instant::now());
+                let n = self.jobs.shown();
+                for (id, w) in self.windows.iter_mut() {
+                    if n == 0 {
+                        w.transfers = None;
+                    } else if open.contains(id) && w.transfers.is_none() {
+                        w.transfers = Some(transfers::Panel::centered(n, w.size));
                     }
                 }
                 Task::none()
             }
-            Message::JobTick => Task::none(),
             Message::Undo(id) => {
                 let Some(u) = self.undo.pop() else {
                     if let Some(w) = self.windows.get_mut(&id) {
@@ -1935,6 +1962,20 @@ impl App {
                 w.clash = None;
                 Task::none()
             }
+            Msg::ShowTransfers => {
+                w.transfers = Some(transfers::Panel::centered(self.jobs.shown(), w.size));
+                Task::none()
+            }
+            Msg::HideTransfers => {
+                w.transfers = None;
+                Task::none()
+            }
+            Msg::GrabTransfers => {
+                if let Some(t) = &mut w.transfers {
+                    t.grab(w.mouse, self.jobs.shown(), w.size);
+                }
+                Task::none()
+            }
             Msg::DropHover(p) => {
                 w.drop_place = p;
                 Task::none()
@@ -2002,15 +2043,10 @@ impl App {
         if let Some(w) = self.windows.get_mut(&id) {
             w.status = None;
         }
-        self.job_seq += 1;
-        let job = self.job_seq;
-        let progress = std::sync::Arc::new(fsops::Progress::default());
-        self.jobs.push(Job {
-            id: job,
-            cut,
-            count: srcs.len(),
-            progress: progress.clone(),
-        });
+        let job = self.jobs.next_id();
+        let entry = transfers::Job::new(job, id, &srcs, &dest, cut);
+        let progress = entry.progress.clone();
+        self.jobs.push(entry);
         Task::perform(
             blocking(move || {
                 fsops::transfer(&srcs, &dest, cut, policy, &progress)
@@ -2314,7 +2350,7 @@ impl App {
                 self.toolbar(id, w),
                 hline(),
                 self.files(id, w),
-                self.statusbar(w)
+                self.statusbar(id, w)
             ]
             .width(Fill),
         ]
@@ -2355,6 +2391,9 @@ impl App {
                 .y(p.y)
                 .into(),
             );
+        }
+        if let Some(t) = w.panel() {
+            layers.push(transfers::view(id, &self.jobs, t, w.size));
         }
         if let Some(menu) = &w.menu {
             layers.push(self.menu(id, w, menu));
@@ -2806,7 +2845,7 @@ impl App {
         .into()
     }
 
-    fn statusbar<'a>(&'a self, w: &'a Win) -> Element<'a, Message> {
+    fn statusbar<'a>(&'a self, id: window::Id, w: &'a Win) -> Element<'a, Message> {
         let sel = w.selection();
         let left = match sel.len() {
             0 => {
@@ -2843,15 +2882,16 @@ impl App {
                 format!("{k} items selected · {}", fsops::human_size(total))
             }
         };
-        let job: Element<'a, Message> = match self.jobs.first() {
-            Some(j) => {
+        let job: Element<'a, Message> = match self.jobs.running().next() {
+            Some(j) if w.panel().is_none() => {
                 use std::sync::atomic::Ordering::Relaxed;
                 let total = j.progress.total.load(Relaxed).max(1);
                 let done = j.progress.done.load(Relaxed).min(total);
                 let items = j.progress.items.load(Relaxed);
                 let verb = if j.cut { "Moving" } else { "Copying" };
-                let more = if self.jobs.len() > 1 {
-                    format!(" (+{} more)", self.jobs.len() - 1)
+                let running = self.jobs.running().count();
+                let more = if running > 1 {
+                    format!(" (+{} more)", running - 1)
                 } else {
                     String::new()
                 };
@@ -2869,6 +2909,10 @@ impl App {
                         .length(160)
                         .girth(6)
                         .style(style::progress),
+                    button(text("Details").size(12))
+                        .padding([2, 8])
+                        .style(style::icon_button)
+                        .on_press(self_msg(id, Msg::ShowTransfers)),
                     button(text("Cancel").size(12))
                         .padding([2, 8])
                         .style(style::icon_button)
@@ -2878,7 +2922,7 @@ impl App {
                 .align_y(Center)
                 .into()
             }
-            None => space().into(),
+            _ => space().into(),
         };
         let status: Element<'a, Message> = match &w.status {
             Some((s, err)) => text(s.clone())
@@ -3155,7 +3199,11 @@ impl App {
         let panel = container(column(items).spacing(1))
             .padding(5)
             .width(MENU_W)
-            .style(style::menu);
+            .style(if w.panel().is_some() {
+                style::panel
+            } else {
+                style::menu
+            });
         stack![
             mouse_area(container(space()).width(Fill).height(Fill))
                 .on_press(wm(Msg::CloseMenu))

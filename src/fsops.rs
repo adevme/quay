@@ -307,14 +307,23 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 pub struct Progress {
     pub done: AtomicU64,
     pub total: AtomicU64,
+    pub written: AtomicU64,
+    pub files: AtomicUsize,
+    pub files_total: AtomicUsize,
+    pub counted: AtomicBool,
     pub items: AtomicUsize,
     pub cancel: AtomicBool,
-    pub current: Mutex<String>,
+    pub current: Mutex<PathBuf>,
 }
 
 impl Progress {
     fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
+    }
+
+    fn advance(&self, (files, bytes): (usize, u64)) {
+        self.files.fetch_add(files, Ordering::Relaxed);
+        self.done.fetch_add(bytes, Ordering::Relaxed);
     }
 }
 
@@ -338,17 +347,22 @@ pub fn clashes(srcs: &[PathBuf], dest: &Path) -> Vec<String> {
         .collect()
 }
 
-fn tree_size(p: &Path) -> u64 {
-    let Ok(md) = fs::symlink_metadata(p) else {
-        return 0;
-    };
-    if md.is_dir() {
-        fs::read_dir(p)
-            .map(|rd| rd.flatten().map(|d| tree_size(&d.path())).sum())
-            .unwrap_or(0)
-    } else {
-        md.len()
+fn tree_size(path: &Path, p: &Progress) -> (usize, u64) {
+    if p.cancelled() {
+        return (0, 0);
     }
+    let Ok(md) = fs::symlink_metadata(path) else {
+        return (0, 0);
+    };
+    if !md.is_dir() {
+        return (1, md.len());
+    }
+    let Ok(rd) = fs::read_dir(path) else {
+        return (0, 0);
+    };
+    rd.flatten()
+        .map(|d| tree_size(&d.path(), p))
+        .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
 }
 
 pub fn dir_stats(p: &Path, stop: &AtomicBool) -> (u64, u64, u64) {
@@ -393,6 +407,7 @@ fn copy_file(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
         }
         to.write_all(&buf[..n])?;
         p.done.fetch_add(n as u64, Ordering::Relaxed);
+        p.written.fetch_add(n as u64, Ordering::Relaxed);
     }
     let _ = to.set_permissions(md.permissions());
     if let Ok(m) = md.modified() {
@@ -406,6 +421,9 @@ fn copy_tree(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
         return Err(std::io::Error::other("Cancelled"));
     }
     let md = fs::symlink_metadata(src)?;
+    if !md.is_dir() {
+        *p.current.lock().unwrap() = src.to_path_buf();
+    }
     if md.file_type().is_symlink() {
         let target = fs::read_link(src)?;
         #[cfg(unix)]
@@ -418,6 +436,7 @@ fn copy_tree(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
                 std::os::windows::fs::symlink_file(target, dst)?;
             }
         }
+        p.advance((1, md.len()));
         return Ok(());
     }
     if md.is_dir() {
@@ -428,7 +447,9 @@ fn copy_tree(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
         }
         Ok(())
     } else {
-        copy_file(src, dst, p)
+        copy_file(src, dst, p)?;
+        p.advance((1, 0));
+        Ok(())
     }
 }
 
@@ -439,16 +460,21 @@ pub fn transfer(
     policy: Conflict,
     p: &Progress,
 ) -> Result<Vec<Moved>, String> {
-    let total: u64 = srcs.iter().map(|s| tree_size(s)).sum();
-    p.total.store(total, Ordering::Relaxed);
+    let sizes: Vec<(usize, u64)> = srcs.iter().map(|s| tree_size(s, p)).collect();
+    p.files_total
+        .store(sizes.iter().map(|s| s.0).sum(), Ordering::Relaxed);
+    p.total
+        .store(sizes.iter().map(|s| s.1).sum(), Ordering::Relaxed);
+    p.counted.store(true, Ordering::Relaxed);
     let mut out = Vec::new();
-    for src in srcs {
+    for (src, &size) in srcs.iter().zip(&sizes) {
         if p.cancelled() {
             return Err("Cancelled".into());
         }
         let name = file_name(src);
-        *p.current.lock().unwrap() = name.clone();
+        *p.current.lock().unwrap() = src.clone();
         if cut && src.parent() == Some(dest) {
+            p.advance(size);
             continue;
         }
         guard_into_self(src, dest)?;
@@ -460,7 +486,7 @@ pub fn transfer(
             } else {
                 match policy {
                     Conflict::Skip => {
-                        p.done.fetch_add(tree_size(src), Ordering::Relaxed);
+                        p.advance(size);
                         continue;
                     }
                     Conflict::KeepBoth => target = unique_name(dest, &name),
@@ -470,9 +496,8 @@ pub fn transfer(
                 }
             }
         }
-        let size = tree_size(src);
         if cut && fs::rename(src, &target).is_ok() {
-            p.done.fetch_add(size, Ordering::Relaxed);
+            p.advance(size);
         } else {
             copy_tree(src, &target, p).map_err(|e| {
                 let _ = remove(&target);
@@ -671,4 +696,76 @@ pub fn same_device(a: &Path, b: &Path) -> bool {
 #[cfg(windows)]
 pub fn same_device(a: &Path, b: &Path) -> bool {
     a.components().next() == b.components().next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sandbox(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("quay-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("src/folder/deep")).unwrap();
+        fs::create_dir_all(d.join("dest")).unwrap();
+        fs::write(d.join("src/folder/a"), [1; 100]).unwrap();
+        fs::write(d.join("src/folder/deep/b"), [2; 200]).unwrap();
+        fs::write(d.join("src/c"), [3; 50]).unwrap();
+        d
+    }
+
+    fn counts(p: &Progress) -> [u64; 5] {
+        [
+            p.files.load(Ordering::Relaxed) as u64,
+            p.files_total.load(Ordering::Relaxed) as u64,
+            p.done.load(Ordering::Relaxed),
+            p.total.load(Ordering::Relaxed),
+            p.written.load(Ordering::Relaxed),
+        ]
+    }
+
+    #[test]
+    fn copy_counts_every_file_and_byte() {
+        let d = sandbox("copy");
+        let p = Progress::default();
+        let srcs = [d.join("src/folder"), d.join("src/c")];
+        let out = transfer(&srcs, &d.join("dest"), false, Conflict::KeepBoth, &p).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(counts(&p), [3, 3, 350, 350, 350]);
+        assert_eq!(*p.current.lock().unwrap(), d.join("src/c"));
+        assert_eq!(
+            fs::read(d.join("dest/folder/deep/b")).unwrap(),
+            vec![2; 200]
+        );
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn skipped_and_renamed_files_are_done_but_not_written() {
+        let d = sandbox("skip");
+        fs::write(d.join("dest/c"), []).unwrap();
+        let p = Progress::default();
+        let srcs = [d.join("src/folder"), d.join("src/c")];
+        let out = transfer(&srcs, &d.join("dest"), true, Conflict::Skip, &p).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(counts(&p), [3, 3, 350, 350, 0]);
+        assert!(d.join("src/c").exists() && !d.join("src/folder").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn cancelled_before_counting_copies_nothing() {
+        let d = sandbox("cancel");
+        let p = Progress::default();
+        p.cancel.store(true, Ordering::Relaxed);
+        let r = transfer(
+            &[d.join("src/folder")],
+            &d.join("dest"),
+            false,
+            Conflict::KeepBoth,
+            &p,
+        );
+        assert!(r.is_err_and(|e| e == "Cancelled"));
+        assert!(!d.join("dest/folder").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
 }
