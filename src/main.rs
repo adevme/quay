@@ -773,6 +773,7 @@ enum Message {
         bool,
     ),
     CancelJob(u64),
+    DismissJob(u64),
     JobTick,
     Undo(window::Id),
     Noop,
@@ -989,7 +990,7 @@ impl App {
             event::listen_with(on_event),
             window::close_events().map(Message::Closed),
             iced::time::every(Duration::from_millis(1500)).map(|_| Message::Tick),
-            if self.jobs.is_empty() {
+            if self.jobs.idle() {
                 Subscription::none()
             } else {
                 iced::time::every(Duration::from_millis(150)).map(|_| Message::JobTick)
@@ -1250,6 +1251,15 @@ impl App {
             }
             Message::CancelJob(job) => {
                 self.jobs.cancel(job);
+                Task::none()
+            }
+            Message::DismissJob(job) => {
+                self.jobs.dismiss(job);
+                if self.jobs.shown() == 0 {
+                    for w in self.windows.values_mut() {
+                        w.transfers = None;
+                    }
+                }
                 Task::none()
             }
             Message::JobTick => {
@@ -2917,6 +2927,22 @@ impl App {
                         .padding([2, 8])
                         .style(style::icon_button)
                         .on_press(Message::CancelJob(j.id)),
+                ]
+                .spacing(10)
+                .align_y(Center)
+                .into()
+            }
+            None if w.panel().is_none() && self.jobs.failed() > 0 => {
+                let n = self.jobs.failed();
+                row![
+                    text(format!("{n} transfer{} failed", plural(n)))
+                        .size(12)
+                        .color(style::DANGER)
+                        .wrapping(Wrapping::None),
+                    button(text("Details").size(12))
+                        .padding([2, 8])
+                        .style(style::icon_button)
+                        .on_press(self_msg(id, Msg::ShowTransfers)),
                 ]
                 .spacing(10)
                 .align_y(Center)

@@ -102,6 +102,10 @@ impl Job {
         self.shown && self.ended.is_none()
     }
 
+    fn failed(&self) -> bool {
+        matches!(&self.ended, Some((_, Err(e))) if e != "Cancelled")
+    }
+
     fn current(&self) -> String {
         let p = self.progress.current.lock().unwrap();
         p.strip_prefix(&self.from)
@@ -127,8 +131,16 @@ impl Jobs {
         self.list.push(job);
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.list.is_empty()
+    pub fn idle(&self) -> bool {
+        self.list.iter().all(Job::failed)
+    }
+
+    pub fn failed(&self) -> usize {
+        self.list.iter().filter(|j| j.failed()).count()
+    }
+
+    pub fn dismiss(&mut self, id: u64) {
+        self.list.retain(|j| j.id != id || j.ended.is_none());
     }
 
     pub fn running(&self) -> impl Iterator<Item = &Job> {
@@ -154,9 +166,10 @@ impl Jobs {
 
     pub fn tick(&mut self, now: Instant) -> Vec<window::Id> {
         self.list.retain(|j| {
-            j.ended
-                .as_ref()
-                .is_none_or(|(at, _)| now.duration_since(*at) < LINGER)
+            j.failed()
+                || j.ended
+                    .as_ref()
+                    .is_none_or(|(at, _)| now.duration_since(*at) < LINGER)
         });
         let mut open = Vec::new();
         for j in self.list.iter_mut().filter(|j| j.ended.is_none()) {
@@ -280,7 +293,13 @@ fn card(j: &Job) -> Element<'_, Message> {
     } else {
         String::new()
     };
-    let cancel: Element<'_, Message> = if j.ended.is_some() {
+    let action: Element<'_, Message> = if j.failed() {
+        button(text("Dismiss").size(13))
+            .padding([5, 10])
+            .style(style::panel_button)
+            .on_press(Message::DismissJob(j.id))
+            .into()
+    } else if j.ended.is_some() {
         space().into()
     } else {
         button(text(if cancelling { "Cancelling" } else { "Cancel" }).size(13))
@@ -319,7 +338,7 @@ fn card(j: &Job) -> Element<'_, Message> {
                 row![
                     line(elide(&format!("{verb} {}", j.what), 44), 14.0),
                     text(percent).size(13),
-                    cancel,
+                    action,
                 ]
                 .spacing(10)
                 .height(26)
@@ -382,8 +401,11 @@ fn elide(s: &str, max: usize) -> String {
 fn time_left(secs: u64) -> String {
     match secs {
         0..60 => format!("{} sec left", secs.max(1)),
-        60..3600 => format!("{} min left", secs.div_ceil(60)),
-        _ => format!("{} hr {} min left", secs / 3600, secs % 3600 / 60),
+        60..=3540 => format!("{} min left", secs.div_ceil(60)),
+        _ => {
+            let secs = secs.max(3600);
+            format!("{} hr {} min left", secs / 3600, secs % 3600 / 60)
+        }
     }
 }
 
@@ -464,7 +486,37 @@ mod tests {
         jobs.tick(t + Duration::from_secs(1));
         assert_eq!((jobs.shown(), jobs.running().count()), (1, 0));
         jobs.tick(t + Duration::from_secs(2));
-        assert!(jobs.is_empty());
+        assert!(jobs.list.is_empty());
+    }
+
+    #[test]
+    fn failed_jobs_stay_until_dismissed() {
+        let mut jobs = Jobs::default();
+        let t = Instant::now();
+        for id in 1..=3 {
+            jobs.push(job(id));
+        }
+        let t = t + Duration::from_secs(1);
+        jobs.tick(t);
+        jobs.finish(1, t, Err("one: Permission denied".into()));
+        jobs.finish(2, t, Err("Cancelled".into()));
+        jobs.dismiss(3);
+        assert!(!jobs.idle());
+        jobs.finish(3, t, Ok(String::new()));
+
+        jobs.tick(t + Duration::from_secs(3600));
+        assert_eq!((jobs.shown(), jobs.failed()), (1, 1));
+        assert!(jobs.idle());
+        jobs.dismiss(1);
+        assert_eq!(jobs.shown(), 0);
+    }
+
+    #[test]
+    fn time_left_rolls_over_to_an_hour() {
+        assert_eq!(time_left(3540), "59 min left");
+        assert_eq!(time_left(3541), "1 hr 0 min left");
+        assert_eq!(time_left(3599), "1 hr 0 min left");
+        assert_eq!(time_left(3600), "1 hr 0 min left");
     }
 
     #[test]
