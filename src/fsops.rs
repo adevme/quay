@@ -180,6 +180,19 @@ fn remove(p: &Path) -> std::io::Result<()> {
     }
 }
 
+fn set_aside(target: &Path) -> std::io::Result<PathBuf> {
+    let dir = target.parent().unwrap_or(Path::new("."));
+    let id = std::process::id();
+    for n in 0.. {
+        let p = dir.join(format!(".quay-old-{id}-{n}"));
+        if fs::symlink_metadata(&p).is_err() {
+            fs::rename(target, &p)?;
+            return Ok(p);
+        }
+    }
+    unreachable!()
+}
+
 pub fn trash(paths: &[PathBuf]) -> Result<usize, String> {
     trash::delete_all(paths).map_err(|e| e.to_string())?;
     Ok(paths.len())
@@ -453,6 +466,7 @@ pub fn transfer(
         }
         guard_into_self(src, dest)?;
         let mut target = dest.join(&name);
+        let mut aside = None;
         let exists = fs::symlink_metadata(&target).is_ok();
         if exists {
             if src.parent() == Some(dest) {
@@ -465,7 +479,7 @@ pub fn transfer(
                     }
                     Conflict::KeepBoth => target = unique_name(dest, &name),
                     Conflict::Replace => {
-                        remove(&target).map_err(|e| format!("{name}: {e}"))?;
+                        aside = Some(set_aside(&target).map_err(|e| format!("{name}: {e}"))?);
                     }
                 }
             }
@@ -476,6 +490,9 @@ pub fn transfer(
         } else {
             copy_tree(src, &target, p).map_err(|e| {
                 let _ = remove(&target);
+                if let Some(old) = &aside {
+                    let _ = fs::rename(old, &target);
+                }
                 if e.to_string() == "Cancelled" {
                     "Cancelled".to_string()
                 } else {
@@ -485,6 +502,9 @@ pub fn transfer(
             if cut {
                 remove(src).map_err(|e| format!("{name}: {e}"))?;
             }
+        }
+        if let Some(old) = aside {
+            remove(&old).map_err(|e| format!("{name}: {e}"))?;
         }
         p.items.fetch_add(1, Ordering::Relaxed);
         out.push(Moved {
@@ -671,4 +691,71 @@ pub fn same_device(a: &Path, b: &Path) -> bool {
 #[cfg(windows)]
 pub fn same_device(a: &Path, b: &Path) -> bool {
     a.components().next() == b.components().next()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("quay-test-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("from/a")).unwrap();
+        fs::create_dir_all(d.join("to/a")).unwrap();
+        fs::write(d.join("from/a/new"), b"new").unwrap();
+        fs::write(d.join("to/a/old"), b"old").unwrap();
+        d
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn replace_swaps_in_the_new_item() {
+        let d = scratch("ok");
+        let p = Progress::default();
+        let r = transfer(
+            &[d.join("from/a")],
+            &d.join("to"),
+            false,
+            Conflict::Replace,
+            &p,
+        );
+        assert!(r.is_ok());
+        assert_eq!(names(&d.join("to")), ["a"]);
+        assert_eq!(names(&d.join("to/a")), ["new"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_replace_keeps_the_old_item() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("fail");
+        let locked = d.join("from/a/new");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&locked).is_ok() {
+            let _ = fs::remove_dir_all(&d);
+            return;
+        }
+        let p = Progress::default();
+        let r = transfer(
+            &[d.join("from/a")],
+            &d.join("to"),
+            false,
+            Conflict::Replace,
+            &p,
+        );
+        assert!(r.is_err());
+        assert_eq!(names(&d.join("to")), ["a"]);
+        assert_eq!(fs::read(d.join("to/a/old")).unwrap(), b"old");
+        let _ = fs::remove_dir_all(&d);
+    }
 }
