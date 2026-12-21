@@ -15,6 +15,8 @@ mod xdgtrash;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use fsops::{Entry, Kind};
@@ -39,7 +41,13 @@ const TOOLBAR_H: f32 = 52.0;
 const STATUS_H: f32 = 28.0;
 const HEADER_H: f32 = 28.0;
 const MENU_W: f32 = 236.0;
+const PREVIEW_MEMORY: usize = 256 << 20;
+const TOOL_STEP: f32 = 34.0;
+const TOOL_GAPS: f32 = 40.0;
+const PATH_ROOM: f32 = 180.0;
 const PAD: f32 = 4.0;
+
+type Stamp = (Option<SystemTime>, u64);
 
 fn main() -> iced::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -62,6 +70,7 @@ fn main() -> iced::Result {
         return Ok(());
     }
     let start: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    std::thread::spawn(thumbs::trim_previews);
     iced::daemon(move || App::boot(start.clone()), App::update, App::view)
         .title(App::title)
         .scale_factor(|app: &App, _| app.config.scale)
@@ -145,6 +154,14 @@ enum QuickContent {
 struct Quick {
     entry: Entry,
     content: Option<QuickContent>,
+    thumb: Option<image::Handle>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for Quick {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 struct OpenWith {
@@ -839,7 +856,8 @@ enum Msg {
     Clash(fsops::Conflict),
     Properties,
     Quick,
-    QuickLoaded(u64, QuickContent),
+    QuickLoaded(u64, String, privacy::Look, QuickContent),
+    QuickThumb(u64, Option<image::Handle>),
     OpenWith,
     OpenWithApp(usize),
     OpenWithAll,
@@ -870,6 +888,9 @@ struct App {
     gtk_bookmarks: Vec<PathBuf>,
     thumbs: HashMap<PathBuf, Option<image::Handle>>,
     thumb_order: std::collections::VecDeque<PathBuf>,
+    thumb_stamps: HashMap<PathBuf, Stamp>,
+    thumb_failed: HashSet<PathBuf>,
+    previews: Vec<(String, image::Handle)>,
     counter: u64,
     ticks: u64,
     privacy: privacy::Look,
@@ -913,6 +934,9 @@ impl App {
             gtk_bookmarks: places::gtk_bookmarks(),
             thumbs: HashMap::new(),
             thumb_order: std::collections::VecDeque::new(),
+            thumb_stamps: HashMap::new(),
+            thumb_failed: HashSet::new(),
+            previews: Vec::new(),
             counter: 0,
             ticks: 0,
             privacy: privacy::current(),
@@ -1016,6 +1040,16 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.dispatch(message);
+        thumbs::hold(
+            self.windows
+                .values()
+                .any(|w| w.quick.as_ref().is_some_and(|q| q.content.is_none())),
+        );
+        task
+    }
+
+    fn dispatch(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::W(id, msg) => self.update_win(id, msg),
             Message::Key(id, key, mods, txt, captured) => self.on_key(id, key, mods, txt, captured),
@@ -1186,6 +1220,8 @@ impl App {
                     return Task::none();
                 }
                 self.thumbs.insert(e.path.clone(), None);
+                self.thumb_stamps
+                    .insert(e.path.clone(), (e.modified, e.size));
                 self.thumb_task(*e)
             }
             Message::PrivacyPoll => {
@@ -1196,6 +1232,8 @@ impl App {
                 self.privacy = now;
                 self.thumbs.clear();
                 self.thumb_order.clear();
+                self.thumb_failed.clear();
+                self.previews.clear();
                 let ids: Vec<window::Id> = self
                     .windows
                     .iter()
@@ -1215,6 +1253,12 @@ impl App {
                     };
                 }
                 let p = e.path.clone();
+                if self.thumb_stamps.get(&p) != Some(&(e.modified, e.size)) {
+                    return Task::none();
+                }
+                if h.is_none() {
+                    self.thumb_failed.insert(p.clone());
+                }
                 if h.is_some() {
                     self.thumb_order.push_back(p.clone());
                     while self.thumb_order.len() > 1500 {
@@ -1330,6 +1374,17 @@ impl App {
                         w.error = Some(e);
                     }
                 }
+                for e in &w.entries {
+                    if self
+                        .thumb_stamps
+                        .get(&e.path)
+                        .is_some_and(|s| *s != (e.modified, e.size))
+                    {
+                        self.thumb_stamps.remove(&e.path);
+                        self.thumbs.remove(&e.path);
+                        self.thumb_failed.remove(&e.path);
+                    }
+                }
                 w.sort_entries();
                 w.refilter();
                 w.cursor = keep_cursor.and_then(|n| w.index_of(&n));
@@ -1395,6 +1450,7 @@ impl App {
             Msg::Home => self.navigate(id, home(), true),
             Msg::Refresh => {
                 self.devices = places::devices();
+                self.retry_thumbs();
                 self.load(id)
             }
             Msg::Press(vi) => {
@@ -1820,11 +1876,25 @@ impl App {
                 }
                 self.quick_load(id)
             }
-            Msg::QuickLoaded(generation, c) => {
+            Msg::QuickLoaded(generation, key, look, c) => {
+                if let QuickContent::Image(h) = &c
+                    && look == self.privacy
+                {
+                    remember(&mut self.previews, key, h.clone());
+                }
                 if generation == w.quick_gen
                     && let Some(q) = &mut w.quick
                 {
                     q.content = Some(c);
+                }
+                Task::none()
+            }
+            Msg::QuickThumb(generation, h) => {
+                if generation == w.quick_gen
+                    && let Some(q) = &mut w.quick
+                    && h.is_some()
+                {
+                    q.thumb = h;
                 }
                 Task::none()
             }
@@ -1994,26 +2064,26 @@ impl App {
         })
     }
 
+    fn retry_thumbs(&mut self) {
+        for p in self.thumb_failed.drain() {
+            self.thumbs.remove(&p);
+        }
+    }
+
     fn quick_reload(&mut self, id: window::Id) -> Task<Message> {
-        let look = self.privacy;
-        let Some(w) = self.windows.get_mut(&id) else {
-            return Task::none();
-        };
-        let Some(q) = &mut w.quick else {
-            return Task::none();
-        };
-        let e = q.entry.clone();
-        q.content = None;
-        w.quick_gen += 1;
-        let generation = w.quick_gen;
-        Task::perform(blocking(move || quick_content(&e, look)), move |c| {
-            self_msg(id, Msg::QuickLoaded(generation, c))
-        })
+        let entry = self
+            .windows
+            .get(&id)
+            .and_then(|w| w.quick.as_ref())
+            .map(|q| q.entry.clone());
+        match entry {
+            Some(e) => self.quick_show(id, e),
+            None => Task::none(),
+        }
     }
 
     fn quick_load(&mut self, id: window::Id) -> Task<Message> {
-        let look = self.privacy;
-        let Some(w) = self.windows.get_mut(&id) else {
+        let Some(w) = self.windows.get(&id) else {
             return Task::none();
         };
         let vi = w
@@ -2024,15 +2094,53 @@ impl App {
             return Task::none();
         };
         let e = w.entry(vi).clone();
+        self.quick_show(id, e)
+    }
+
+    fn quick_show(&mut self, id: window::Id, e: Entry) -> Task<Message> {
+        let look = self.privacy;
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
         w.quick_gen += 1;
         let generation = w.quick_gen;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let picture = matches!(e.kind, Kind::Image | Kind::Video);
+        let key = thumbs::key(&e);
+        let hit = picture
+            .then(|| recall(&mut self.previews, &key))
+            .flatten()
+            .map(QuickContent::Image);
+        let done = hit.is_some();
+        let thumb = self.thumbs.get(&e.path).cloned().flatten();
+        let need_thumb = thumb.is_none();
         w.quick = Some(Quick {
             entry: e.clone(),
-            content: None,
+            content: hit,
+            thumb,
+            cancel: cancel.clone(),
         });
-        Task::perform(blocking(move || quick_content(&e, look)), move |c| {
-            self_msg(id, Msg::QuickLoaded(generation, c))
-        })
+        if done {
+            return Task::none();
+        }
+        if !picture {
+            return Task::perform(blocking(move || quick_content(&e)), move |c| {
+                self_msg(id, Msg::QuickLoaded(generation, key.clone(), look, c))
+            });
+        }
+        let small = if need_thumb {
+            let e = e.clone();
+            Task::perform(blocking(move || thumbs::cached(&e, look)), move |h| {
+                self_msg(id, Msg::QuickThumb(generation, h))
+            })
+        } else {
+            Task::none()
+        };
+        let large = Task::perform(thumbs::preview(e, look, cancel), move |h| {
+            let c = h.map_or(QuickContent::Nothing, QuickContent::Image);
+            self_msg(id, Msg::QuickLoaded(generation, key.clone(), look, c))
+        });
+        Task::batch([small, large])
     }
 
     fn drag_out(&mut self, id: window::Id) {
@@ -2181,6 +2289,7 @@ impl App {
     }
 
     fn navigate(&mut self, id: window::Id, p: PathBuf, push: bool) -> Task<Message> {
+        self.retry_thumbs();
         let Some(w) = self.windows.get_mut(&id) else {
             return Task::none();
         };
@@ -2600,7 +2709,9 @@ impl App {
 
     fn toolbar<'a>(&'a self, id: window::Id, w: &'a Win) -> Element<'a, Message> {
         let wm = move |m: Msg| self_msg(id, m);
-        let nav = row![
+        let room = w.size.width - w.content_left() - TOOL_GAPS;
+        let slots = (((room - PATH_ROOM) / TOOL_STEP).max(0.0) as usize).clamp(4, 10);
+        let mut nav = row![
             tool(
                 &icons::SIDEBAR,
                 if w.sidebar_open {
@@ -2617,26 +2728,30 @@ impl App {
                 (!w.back.is_empty()).then(|| wm(Msg::Back)),
                 false
             ),
-            tool(
+        ];
+        if slots > 7 {
+            nav = nav.push(tool(
                 &icons::FORWARD,
                 "Forward (Alt+→)",
                 (!w.forward.is_empty()).then(|| wm(Msg::Forward)),
-                false
-            ),
-            tool(
-                &icons::UP,
-                "Up (Alt+↑)",
-                w.path.parent().map(|_| wm(Msg::Up)),
-                false
-            ),
-            tool(
+                false,
+            ));
+        }
+        nav = nav.push(tool(
+            &icons::UP,
+            "Up (Alt+↑)",
+            w.path.parent().map(|_| wm(Msg::Up)),
+            false,
+        ));
+        if slots > 8 {
+            nav = nav.push(tool(
                 &icons::REFRESH,
                 "Reload (F5)",
                 Some(wm(Msg::Refresh)),
-                false
-            ),
-        ]
-        .spacing(2);
+                false,
+            ));
+        }
+        let nav = nav.spacing(2);
 
         let pathbar: Element<'a, Message> = match &w.path_edit {
             Some(s) => text_input("Type a path…", s)
@@ -2655,7 +2770,7 @@ impl App {
             .on_input(move |s| wm(Msg::Filter(s)))
             .padding(iced::Padding::from([6, 10]).left(34))
             .size(13)
-            .width(190)
+            .width(((room - slots as f32 * TOOL_STEP) * 0.4).clamp(0.0, 190.0))
             .style(style::input);
         let magnifier = svg(icons::SEARCH.clone())
             .width(17)
@@ -2668,14 +2783,14 @@ impl App {
                 .center_y(Fill)
         ];
 
-        let right = row![
-            tool(
-                &icons::NEW_FOLDER,
-                "New folder (Ctrl+Shift+N)",
-                (!fsops::is_trash(&w.path)).then(|| wm(Msg::NewFolder)),
-                false
-            ),
-            tool(
+        let mut right = row![tool(
+            &icons::NEW_FOLDER,
+            "New folder (Ctrl+Shift+N)",
+            (!fsops::is_trash(&w.path)).then(|| wm(Msg::NewFolder)),
+            false
+        )];
+        if slots > 6 {
+            right = right.push(tool(
                 if w.show_hidden {
                     &icons::EYE
                 } else {
@@ -2683,31 +2798,40 @@ impl App {
                 },
                 "Show hidden files (Ctrl+H)",
                 Some(wm(Msg::ToggleHidden)),
-                w.show_hidden
-            ),
-            tool(
+                w.show_hidden,
+            ));
+        }
+        if slots > 4 {
+            right = right.push(tool(
                 &icons::LIST,
                 "List view (Ctrl+1)",
                 Some(wm(Msg::ViewButton(View::List))),
-                w.view == View::List
-            ),
-            tool(
+                w.view == View::List,
+            ));
+        }
+        if slots > 5 {
+            right = right.push(tool(
                 &icons::GRID,
                 "Icon view (Ctrl+2)",
                 Some(wm(Msg::ViewButton(View::Grid))),
-                w.view == View::Grid
-            ),
-            tool(
+                w.view == View::Grid,
+            ));
+        }
+        if slots > 9 {
+            right = right.push(tool(
                 &icons::WINDOW,
                 "New window (Ctrl+N)",
                 Some(Message::NewWindow(w.path.clone())),
-                false
-            ),
-        ]
-        .spacing(2);
+                false,
+            ));
+        }
+        let right = right.spacing(2);
+        let middle = row![container(pathbar).width(Fill), filter]
+            .spacing(10)
+            .align_y(Center);
 
         container(
-            row![nav, container(pathbar).width(Fill), filter, right]
+            row![nav, container(middle).width(Fill).clip(true), right]
                 .spacing(10)
                 .align_y(Center),
         )
@@ -3961,11 +4085,32 @@ fn open_with_dialog<'a>(
     )
 }
 
-fn quick_content(e: &Entry, look: privacy::Look) -> QuickContent {
+fn recall(previews: &mut Vec<(String, image::Handle)>, key: &str) -> Option<image::Handle> {
+    let i = previews.iter().position(|(k, _)| k == key)?;
+    let hit = previews.remove(i);
+    let h = hit.1.clone();
+    previews.push(hit);
+    Some(h)
+}
+
+fn remember(previews: &mut Vec<(String, image::Handle)>, key: String, h: image::Handle) {
+    previews.retain(|(k, _)| *k != key);
+    previews.push((key, h));
+    let mut total: usize = previews.iter().map(|(_, h)| pixel_bytes(h)).sum();
+    while total > PREVIEW_MEMORY && previews.len() > 1 {
+        total -= pixel_bytes(&previews.remove(0).1);
+    }
+}
+
+fn pixel_bytes(h: &image::Handle) -> usize {
+    match h {
+        image::Handle::Rgba { pixels, .. } => pixels.len(),
+        _ => 0,
+    }
+}
+
+fn quick_content(e: &Entry) -> QuickContent {
     match e.kind {
-        Kind::Image | Kind::Video => thumbs::big(e, look)
-            .map(QuickContent::Image)
-            .unwrap_or(QuickContent::Nothing),
         Kind::Folder => QuickContent::Nothing,
         _ => {
             if e.size > 4 << 20 && !matches!(e.kind, Kind::Text | Kind::Code) {
@@ -4016,14 +4161,19 @@ fn quick_view<'a>(id: window::Id, q: &'a Quick) -> Element<'a, Message> {
     ]
     .align_y(Center)
     .spacing(16);
-    let body: Element<'a, Message> = match &q.content {
-        None => center(text("Loading…").size(14).color(style::MUTED)).into(),
-        Some(QuickContent::Image(h)) => image(h.clone())
+    let shown = match (&q.content, &q.thumb) {
+        (Some(QuickContent::Image(h)), _) => Some(h),
+        (None | Some(QuickContent::Nothing), Some(h)) => Some(h),
+        _ => None,
+    };
+    let body: Element<'a, Message> = match (shown, &q.content) {
+        (Some(h), _) => image(h.clone())
             .content_fit(iced::ContentFit::Contain)
             .width(Fill)
             .height(Fill)
             .into(),
-        Some(QuickContent::Text(s)) => container(
+        (None, None) => center(text("Loading…").size(14).color(style::MUTED)).into(),
+        (None, Some(QuickContent::Text(s))) => container(
             scrollable(
                 container(text(s.clone()).size(13).font(iced::Font::MONOSPACE))
                     .padding(16)
@@ -4042,7 +4192,7 @@ fn quick_view<'a>(id: window::Id, q: &'a Quick) -> Element<'a, Message> {
             ..Default::default()
         })
         .into(),
-        Some(QuickContent::Nothing) => center(
+        (None, Some(_)) => center(
             column![file_icon(e, 128.0), text(e.name.clone()).size(15)]
                 .spacing(14)
                 .align_x(Center),
