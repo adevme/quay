@@ -77,6 +77,19 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn on_drive(path: PathBuf, top: &Path) -> Option<PathBuf> {
+    if path
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return None;
+    }
+    if path.is_relative() {
+        return Some(top.join(path));
+    }
+    path.starts_with(top).then_some(path)
+}
+
 fn read_info(p: &Path, top: Option<&Path>) -> Option<(PathBuf, Option<SystemTime>)> {
     let s = fs::read_to_string(p).ok()?;
     let mut orig = None;
@@ -84,10 +97,10 @@ fn read_info(p: &Path, top: Option<&Path>) -> Option<(PathBuf, Option<SystemTime
     for l in s.lines() {
         if let Some(v) = l.strip_prefix("Path=") {
             let path = PathBuf::from(decode(v.trim()));
-            orig = Some(match (path.is_relative(), top) {
-                (true, Some(t)) => t.join(path),
-                _ => path,
-            });
+            orig = match top {
+                Some(t) => on_drive(path, t),
+                None => Some(path),
+            };
         } else if let Some(v) = l.strip_prefix("DeletionDate=") {
             when = chrono::NaiveDateTime::parse_from_str(v.trim(), "%Y-%m-%dT%H:%M:%S")
                 .ok()
@@ -234,4 +247,63 @@ pub fn purge(ids: Option<&[std::ffi::OsString]>) -> Result<usize, String> {
         let _ = fs::remove_file(info);
     }
     Ok(ids.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(tag: &str, path: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("quay-test-{}-{tag}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("x.trashinfo");
+        fs::write(
+            &p,
+            format!("[Trash Info]\nPath={path}\nDeletionDate=2026-01-01T00:00:00\n"),
+        )
+        .unwrap();
+        p
+    }
+
+    fn orig(tag: &str, path: &str, top: Option<&Path>) -> Option<PathBuf> {
+        let p = info(tag, path);
+        let r = read_info(&p, top).map(|(o, _)| o);
+        let _ = fs::remove_dir_all(p.parent().unwrap());
+        r
+    }
+
+    #[test]
+    fn drive_trash_keeps_relative_paths_on_the_drive() {
+        let top = Path::new("/run/media/u/stick");
+        assert_eq!(
+            orig("rel", "docs/a%20b.txt", Some(top)),
+            Some(top.join("docs/a b.txt"))
+        );
+        assert_eq!(
+            orig("abs-in", "/run/media/u/stick/a.txt", Some(top)),
+            Some(top.join("a.txt"))
+        );
+    }
+
+    #[test]
+    fn drive_trash_rejects_paths_off_the_drive() {
+        let top = Path::new("/run/media/u/stick");
+        assert_eq!(
+            orig("abs", "/home/u/.config/autostart/x.desktop", Some(top)),
+            None
+        );
+        assert_eq!(orig("dots", "../../../home/u/.bashrc", Some(top)), None);
+        assert_eq!(
+            orig("abs-dots", "/run/media/u/stick/../../x", Some(top)),
+            None
+        );
+    }
+
+    #[test]
+    fn home_trash_accepts_absolute_paths() {
+        assert_eq!(
+            orig("home", "/home/u/a.txt", None),
+            Some(PathBuf::from("/home/u/a.txt"))
+        );
+    }
 }
