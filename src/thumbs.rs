@@ -4,6 +4,7 @@ use md5::{Digest, Md5};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 use tokio::sync::Semaphore;
 
@@ -146,12 +147,27 @@ fn quiet(cmd: &mut Command) -> &mut Command {
         .stderr(std::process::Stdio::null())
 }
 
-fn video_frame(path: &Path, size: u32) -> Option<image::DynamicImage> {
-    let tmp = std::env::temp_dir().join(format!(
-        "quay-{}-{size}-{}.png",
+static SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn scratch_file(base: &Path, size: u32) -> Option<PathBuf> {
+    let dir = base.join("quay").join("tmp");
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(&dir).ok()?;
+    Some(dir.join(format!(
+        "{}-{}-{size}.png",
         std::process::id(),
-        md5_hex(path.as_os_str().as_encoded_bytes())
-    ));
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    )))
+}
+
+fn video_frame(path: &Path, size: u32) -> Option<image::DynamicImage> {
+    let tmp = scratch_file(&dirs::cache_dir()?, size)?;
     let ok = quiet(
         Command::new("ffmpegthumbnailer")
             .arg("-i")
@@ -210,4 +226,29 @@ pub fn big(e: &Entry) -> Option<Handle> {
     .to_rgba8();
     let (w, h) = (img.width(), img.height());
     Some(Handle::from_rgba(w, h, img.into_raw()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_files_are_private_and_distinct() {
+        let base = std::env::temp_dir().join(format!("quay-test-{}-thumbs", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let a = scratch_file(&base, 384).unwrap();
+        let b = scratch_file(&base, 384).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(a.parent(), Some(base.join("quay").join("tmp").as_path()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(a.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
