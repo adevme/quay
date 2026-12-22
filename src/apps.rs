@@ -13,24 +13,29 @@ pub struct DesktopApp {
 pub fn load() -> Vec<DesktopApp> {
     use std::collections::HashMap;
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+
     if let Some(d) = dirs::data_dir() {
         dirs.push(d.join("applications"));
         dirs.push(d.join("flatpak/exports/share/applications"));
     }
     let data_dirs =
         std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+
     for d in data_dirs.split(':').filter(|d| !d.is_empty()) {
         dirs.push(Path::new(d).join("applications"));
     }
     dirs.push("/var/lib/flatpak/exports/share/applications".into());
 
     let mut seen: HashMap<String, Option<DesktopApp>> = HashMap::new();
+
     for dir in dirs {
         let Ok(rd) = std::fs::read_dir(&dir) else {
             continue;
         };
+
         for f in rd.flatten() {
             let id = f.file_name().to_string_lossy().into_owned();
+
             if !id.ends_with(".desktop") || seen.contains_key(&id) {
                 continue;
             }
@@ -57,12 +62,15 @@ fn parse(s: &str) -> Option<DesktopApp> {
     let (mut name, mut exec, mut mimes) = (None, None, Vec::new());
     let mut hidden = false;
     let mut is_app = true;
+
     for line in s.lines() {
         let line = line.trim();
+
         if line.starts_with('[') {
             in_entry = line == "[Desktop Entry]";
             continue;
         }
+
         if !in_entry {
             continue;
         }
@@ -84,6 +92,7 @@ fn parse(s: &str) -> Option<DesktopApp> {
             _ => {}
         }
     }
+
     if hidden || !is_app {
         return None;
     }
@@ -117,6 +126,7 @@ fn split_exec(s: &str) -> Vec<String> {
     let mut quoted = false;
     let mut any = false;
     let mut chars = s.chars().peekable();
+
     while let Some(c) = chars.next() {
         match c {
             '"' => {
@@ -137,6 +147,7 @@ fn split_exec(s: &str) -> Vec<String> {
             _ => cur.push(c),
         }
     }
+
     if any || !cur.is_empty() {
         out.push(cur);
     }
@@ -147,6 +158,7 @@ pub fn launch(app: &DesktopApp, path: &Path) -> Result<(), String> {
     let file = path.to_string_lossy().into_owned();
     let mut args: Vec<String> = Vec::new();
     let mut used = false;
+
     for a in split_exec(&app.exec) {
         match a.as_str() {
             "%f" | "%F" | "%u" | "%U" => {
@@ -170,6 +182,7 @@ pub fn launch(app: &DesktopApp, path: &Path) -> Result<(), String> {
             }
         }
     }
+
     if !used {
         args.push(file);
     }

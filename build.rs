@@ -1,5 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=assets/quay.ico");
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -29,6 +30,7 @@ fn main() {
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
+
     if ok {
         println!("cargo:rustc-link-arg-bins={}", res.display());
     } else {

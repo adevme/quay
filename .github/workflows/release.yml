@@ -1,68 +1,68 @@
 name: Release
 
 on:
-  push:
-    branches: ["main"]
-  workflow_dispatch:
+    push:
+        branches: ["main"]
+    workflow_dispatch:
 
 permissions:
-  contents: write
+    contents: write
 
 concurrency:
-  group: release
-  cancel-in-progress: false
+    group: release
+    cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+    release:
+        runs-on: ubuntu-latest
+        steps:
+          - uses: actions/checkout@v4
+            with:
+                fetch-depth: 0
 
-      - name: Work out the version
-        id: version
-        run: |
-          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          echo "number=$v" >> "$GITHUB_OUTPUT"
-          if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
-            echo "new=false" >> "$GITHUB_OUTPUT"
-            echo "v$v is already released, nothing to do"
-          else
-            echo "new=true" >> "$GITHUB_OUTPUT"
-          fi
+          - name: Work out the version
+            id: version
+            run: |
+                v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+                echo "number=$v" >> "$GITHUB_OUTPUT"
+                if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
+                  echo "new=false" >> "$GITHUB_OUTPUT"
+                  echo "v$v is already released, nothing to do"
+                else
+                  echo "new=true" >> "$GITHUB_OUTPUT"
+                fi
 
-      - uses: dtolnay/rust-toolchain@stable
-        if: steps.version.outputs.new == 'true'
-        with:
-          targets: x86_64-pc-windows-gnu
+          - uses: dtolnay/rust-toolchain@stable
+            if: steps.version.outputs.new == 'true'
+            with:
+                targets: x86_64-pc-windows-gnu
 
-      - name: Windows linker and resource compiler
-        if: steps.version.outputs.new == 'true'
-        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          - name: Windows linker and resource compiler
+            if: steps.version.outputs.new == 'true'
+            run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
 
-      - name: Build
-        if: steps.version.outputs.new == 'true'
-        run: |
-          cargo build --release --locked
-          cargo build --release --locked --target x86_64-pc-windows-gnu
+          - name: Build
+            if: steps.version.outputs.new == 'true'
+            run: |
+                cargo build --release --locked
+                cargo build --release --locked --target x86_64-pc-windows-gnu
 
-      - name: Package
-        if: steps.version.outputs.new == 'true'
-        run: |
-          v=${{ steps.version.outputs.number }}
-          dir="quay-$v-linux-x86_64"
-          mkdir -p out "$dir"
-          cp target/release/quay LICENSE README.md "$dir/"
-          tar -czf "out/$dir.tar.gz" "$dir"
-          cp target/x86_64-pc-windows-gnu/release/quay.exe "out/quay-$v-windows-x86_64.exe"
-          cd out && sha256sum * > SHA256SUMS
+          - name: Package
+            if: steps.version.outputs.new == 'true'
+            run: |
+                v=${{ steps.version.outputs.number }}
+                dir="quay-$v-linux-x86_64"
+                mkdir -p out "$dir"
+                cp target/release/quay LICENSE README.md "$dir/"
+                tar -czf "out/$dir.tar.gz" "$dir"
+                cp target/x86_64-pc-windows-gnu/release/quay.exe "out/quay-$v-windows-x86_64.exe"
+                cd out && sha256sum * > SHA256SUMS
 
-      - uses: softprops/action-gh-release@v2
-        if: steps.version.outputs.new == 'true'
-        with:
-          tag_name: v${{ steps.version.outputs.number }}
-          target_commitish: ${{ github.sha }}
-          name: Quay ${{ steps.version.outputs.number }}
-          files: out/*
-          generate_release_notes: true
+          - uses: softprops/action-gh-release@v2
+            if: steps.version.outputs.new == 'true'
+            with:
+                tag_name: v${{ steps.version.outputs.number }}
+                target_commitish: ${{ github.sha }}
+                name: Quay ${{ steps.version.outputs.number }}
+                files: out/*
+                generate_release_notes: true

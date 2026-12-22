@@ -27,6 +27,7 @@ pub fn load() -> Config {
     let Some(text) = path().and_then(|p| std::fs::read_to_string(p).ok()) else {
         return c;
     };
+
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("").trim();
         let Some((k, v)) = line.split_once('=') else {

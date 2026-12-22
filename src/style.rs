@@ -93,6 +93,7 @@ pub fn icon_button(_: &Theme, status: button::Status) -> button::Style {
 pub fn toggle_button(on: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |t, s| {
         let mut st = icon_button(t, s);
+
         if on {
             st.background = Some(alpha(ACCENT, 0.22).into());
         }
