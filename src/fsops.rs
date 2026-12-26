@@ -153,8 +153,17 @@ fn split_ext(name: &str) -> (&str, &str) {
     }
 }
 
+fn is_inside(src: &Path, dest: &Path) -> bool {
+    let real_dir = fs::symlink_metadata(src).is_ok_and(|m| m.is_dir());
+    real_dir
+        && match (fs::canonicalize(src), fs::canonicalize(dest)) {
+            (Ok(src), Ok(dest)) => dest.starts_with(src),
+            _ => false,
+        }
+}
+
 fn guard_into_self(src: &Path, dest: &Path) -> Result<(), String> {
-    if dest.starts_with(src) {
+    if dest.starts_with(src) || is_inside(src, dest) {
         return Err(format!(
             "Can't put \"{}\" inside itself",
             src.file_name()
@@ -164,6 +173,9 @@ fn guard_into_self(src: &Path, dest: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+mod guard_tests;
 
 fn file_name(p: &Path) -> String {
     p.file_name()
