@@ -377,9 +377,15 @@ pub fn dir_stats(p: &Path, stop: &AtomicBool) -> (u64, u64, u64) {
 
 fn copy_file(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
     use std::io::{Read, Write};
+    if !fs::metadata(src)?.is_file() {
+        return Err(std::io::Error::other(format!(
+            "\"{}\" is a pipe, socket or device and can't be copied",
+            file_name(src)
+        )));
+    }
     let mut from = fs::File::open(src)?;
     let md = from.metadata()?;
-    let mut to = fs::File::create(dst)?;
+    let mut to = fs::File::create_new(dst)?;
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if p.cancelled() {
@@ -495,6 +501,16 @@ pub fn transfer(
     Ok(out)
 }
 
+#[cfg(all(test, unix))]
+mod failure_tests;
+
+fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
+    copy_tree(from, to, &Progress::default()).map_err(|e| {
+        let _ = remove(to);
+        e.to_string()
+    })
+}
+
 pub fn move_back(from: &Path, to: &Path) -> Result<(), String> {
     if fs::symlink_metadata(to).is_ok() {
         return Err(format!("{} already exists", to.display()));
@@ -502,8 +518,7 @@ pub fn move_back(from: &Path, to: &Path) -> Result<(), String> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    let p = Progress::default();
-    copy_tree(from, to, &p).map_err(|e| e.to_string())?;
+    copy_whole(from, to)?;
     remove(from).map_err(|e| e.to_string())
 }
 
