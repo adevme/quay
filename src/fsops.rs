@@ -402,6 +402,51 @@ fn copy_file(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
 }
 
 fn copy_tree(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
+    copy_items(src, dst, p)?;
+    copy_dir_attrs(src, dst);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(dir)
+}
+
+#[cfg(not(unix))]
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir(dir)
+}
+
+#[cfg(unix)]
+fn copy_dir_attrs(src: &Path, dst: &Path) {
+    let Ok(md) = fs::symlink_metadata(src) else {
+        return;
+    };
+    if !md.is_dir() {
+        return;
+    }
+    if let Ok(rd) = fs::read_dir(src) {
+        for e in rd.flatten() {
+            copy_dir_attrs(&e.path(), &dst.join(e.file_name()));
+        }
+    }
+    let Ok(to) = fs::File::open(dst) else {
+        return;
+    };
+    if let Ok(m) = md.modified() {
+        let _ = to.set_modified(m);
+    }
+    let _ = to.set_permissions(md.permissions());
+}
+
+#[cfg(not(unix))]
+fn copy_dir_attrs(_: &Path, _: &Path) {}
+
+#[cfg(all(test, unix))]
+mod attr_tests;
+
+fn copy_items(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
     if p.cancelled() {
         return Err(std::io::Error::other("Cancelled"));
     }
@@ -421,10 +466,10 @@ fn copy_tree(src: &Path, dst: &Path, p: &Progress) -> std::io::Result<()> {
         return Ok(());
     }
     if md.is_dir() {
-        fs::create_dir(dst)?;
+        create_private_dir(dst)?;
         for e in fs::read_dir(src)? {
             let e = e?;
-            copy_tree(&e.path(), &dst.join(e.file_name()), p)?;
+            copy_items(&e.path(), &dst.join(e.file_name()), p)?;
         }
         Ok(())
     } else {
