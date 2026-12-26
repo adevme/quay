@@ -1148,7 +1148,7 @@ impl App {
             }
             Message::Tick => {
                 self.ticks += 1;
-                if self.ticks % 4 == 0 {
+                if self.ticks.is_multiple_of(4) {
                     self.devices = places::devices();
                 }
                 let mut tasks = Vec::new();
@@ -1219,7 +1219,7 @@ impl App {
                             .filter(|(_, to)| to.parent() == here.as_deref())
                             .map(|(_, to)| display_name(to));
                         let verb = if cut { "Moved" } else { "Copied" };
-                        let undo = (n > 0).then(|| Undo::Transfer(cut, moved));
+                        let undo = (n > 0).then_some(Undo::Transfer(cut, moved));
                         (Ok(format!("{verb} {n} item{}", plural(n))), select, undo)
                     }
                     Err(e) => (Err(e), None, None),
@@ -1800,7 +1800,7 @@ impl App {
                     if let Err(e) = apps::system_picker(&path) {
                         w.status = Some((e, true));
                     }
-                    return Task::none();
+                    Task::none()
                 }
                 #[cfg(not(windows))]
                 {
@@ -3592,7 +3592,7 @@ fn group(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
