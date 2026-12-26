@@ -126,6 +126,30 @@ struct Pending {
     names: Vec<String>,
 }
 
+#[derive(Debug, Clone)]
+enum Doomed {
+    Files(Vec<PathBuf>),
+    Trashed(Vec<String>, Vec<std::ffi::OsString>),
+    AllTrash,
+}
+
+impl Doomed {
+    fn label(&self) -> String {
+        let names = match self {
+            Doomed::Files(paths) => paths.iter().map(|p| display_name(p)).collect(),
+            Doomed::Trashed(names, _) => names.clone(),
+            Doomed::AllTrash => return "everything in the Trash".into(),
+        };
+        match names.as_slice() {
+            [one] => format!("\"{one}\""),
+            many => format!("{} items", many.len()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod trash_view_tests;
+
 struct Props {
     title: String,
     rows: Vec<(String, String)>,
@@ -194,7 +218,7 @@ struct Win {
     path_edit: Option<String>,
     rename: Option<(String, String)>,
     menu: Option<Menu>,
-    confirm: Option<Vec<PathBuf>>,
+    confirm: Option<Doomed>,
     clash: Option<Pending>,
     props: Option<Props>,
     open_with: Option<OpenWith>,
@@ -311,6 +335,35 @@ impl Win {
             .into_iter()
             .map(|e| e.path.clone())
             .collect()
+    }
+
+    fn live_paths(&self) -> Vec<PathBuf> {
+        self.selection()
+            .into_iter()
+            .filter(|e| e.trash_id.is_none())
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    fn doomed(&self) -> Option<Doomed> {
+        let sel = self.selection();
+        let ids: Vec<_> = sel.iter().filter_map(|e| e.trash_id.clone()).collect();
+        if sel.is_empty() {
+            None
+        } else if ids.is_empty() {
+            Some(Doomed::Files(self.live_paths()))
+        } else {
+            Some(Doomed::Trashed(
+                sel.iter().map(|e| e.name.clone()).collect(),
+                ids,
+            ))
+        }
+    }
+
+    fn restore_first(&mut self) {
+        if self.selection().iter().any(|e| e.trash_id.is_some()) {
+            self.status = Some(("Restore it first to move or copy it".into(), false));
+        }
     }
 
     fn sort_entries(&mut self) {
@@ -1027,7 +1080,7 @@ impl App {
                     || w.mouse.x > w.size.width
                     || w.mouse.y > w.size.height;
                 if moving && outside {
-                    let paths = w.selection_paths();
+                    let paths = w.live_paths();
                     let m = w.modifiers;
                     if !paths.is_empty() {
                         self.handoff = Some(Handoff {
@@ -1046,8 +1099,9 @@ impl App {
                 if fsops::is_trash(&dest) {
                     return self.update_win(id, Msg::Trash);
                 }
-                let paths = w.selection_paths();
+                let paths = w.live_paths();
                 if paths.is_empty() {
+                    w.restore_first();
                     return Task::none();
                 }
                 let m = w.modifiers;
@@ -1392,7 +1446,7 @@ impl App {
             }
             Msg::Middle(vi) => {
                 let e = w.entry(vi);
-                if e.is_dir {
+                if e.is_dir && e.trash_id.is_none() {
                     let p = e.path.clone();
                     return self.open_window(p);
                 }
@@ -1558,8 +1612,10 @@ impl App {
             Msg::OpenSelection => {
                 w.menu = None;
                 let sel: Vec<Entry> = w.selection().into_iter().cloned().collect();
-                if sel.len() == 1 {
-                    return self.open_entry(id, &sel[0]);
+                if sel.len() == 1 || sel.iter().any(|e| e.trash_id.is_some()) {
+                    return sel
+                        .first()
+                        .map_or_else(Task::none, |e| self.open_entry(id, e));
                 }
                 let tasks: Vec<_> = sel.iter().map(|e| self.open_entry_detached(e)).collect();
                 Task::batch(tasks)
@@ -1569,7 +1625,7 @@ impl App {
                 let dirs: Vec<PathBuf> = w
                     .selection()
                     .into_iter()
-                    .filter(|e| e.is_dir)
+                    .filter(|e| e.is_dir && e.trash_id.is_none())
                     .map(|e| e.path.clone())
                     .collect();
                 let tasks: Vec<_> = dirs.into_iter().map(|p| self.open_window(p)).collect();
@@ -1584,8 +1640,9 @@ impl App {
             }
             Msg::Copy | Msg::Cut => {
                 w.menu = None;
-                let paths = w.selection_paths();
+                let paths = w.live_paths();
                 if paths.is_empty() {
+                    w.restore_first();
                     return Task::none();
                 }
                 let cut = matches!(msg, Msg::Cut);
@@ -1611,7 +1668,7 @@ impl App {
             }
             Msg::Trash => {
                 w.menu = None;
-                let paths = w.selection_paths();
+                let paths = w.live_paths();
                 if paths.is_empty() {
                     return Task::none();
                 }
@@ -1628,45 +1685,30 @@ impl App {
             }
             Msg::AskDelete => {
                 w.menu = None;
-                let paths = w.selection_paths();
-                if !paths.is_empty() {
-                    w.confirm = Some(paths);
-                }
+                w.confirm = w.doomed();
                 Task::none()
             }
             Msg::ConfirmDelete => {
-                let Some(paths) = w.confirm.take() else {
-                    return Task::none();
-                };
-                if fsops::is_trash(&w.path) {
-                    let ids: Option<Vec<std::ffi::OsString>> =
-                        if paths.len() == 1 && fsops::is_trash(&paths[0]) {
-                            None
-                        } else {
-                            Some(
-                                w.selection()
-                                    .iter()
-                                    .filter_map(|e| e.trash_id.clone())
-                                    .collect(),
-                            )
-                        };
-                    return Task::perform(
-                        blocking(move || fsops::purge(ids.as_deref())),
-                        move |r| {
+                let ids = match w.confirm.take() {
+                    None => return Task::none(),
+                    Some(Doomed::Files(paths)) => {
+                        return Task::perform(blocking(move || fsops::delete(&paths)), move |r| {
                             Message::OpDone(
                                 id,
-                                r.map(|n| format!("Deleted {n} item{} forever", plural(n))),
+                                r.map(|n| format!("Deleted {n} item{}", plural(n))),
                                 None,
                                 false,
                                 None,
                             )
-                        },
-                    );
-                }
-                Task::perform(blocking(move || fsops::delete(&paths)), move |r| {
+                        });
+                    }
+                    Some(Doomed::Trashed(_, ids)) => Some(ids),
+                    Some(Doomed::AllTrash) => None,
+                };
+                Task::perform(blocking(move || fsops::purge(ids.as_deref())), move |r| {
                     Message::OpDone(
                         id,
-                        r.map(|n| format!("Deleted {n} item{}", plural(n))),
+                        r.map(|n| format!("Deleted {n} item{} forever", plural(n))),
                         None,
                         false,
                         None,
@@ -1863,7 +1905,7 @@ impl App {
             }
             Msg::EmptyTrash => {
                 w.menu = None;
-                w.confirm = Some(vec![fsops::trash_path()]);
+                w.confirm = Some(Doomed::AllTrash);
                 Task::none()
             }
             Msg::CloseOpenWith => {
@@ -2359,8 +2401,8 @@ impl App {
         if let Some(menu) = &w.menu {
             layers.push(self.menu(id, w, menu));
         }
-        if let Some(paths) = &w.confirm {
-            layers.push(confirm_dialog(id, paths));
+        if let Some(doomed) = &w.confirm {
+            layers.push(confirm_dialog(id, doomed));
         }
         if let Some(p) = &w.clash {
             layers.push(clash_dialog(id, p));
@@ -3428,14 +3470,8 @@ fn menu_item<'a>(
     .into()
 }
 
-fn confirm_dialog<'a>(id: window::Id, paths: &[PathBuf]) -> Element<'a, Message> {
-    let what = if paths.len() == 1 && fsops::is_trash(&paths[0]) {
-        "everything in the Trash".to_string()
-    } else if paths.len() == 1 {
-        format!("\"{}\"", display_name(&paths[0]))
-    } else {
-        format!("{} items", paths.len())
-    };
+fn confirm_dialog<'a>(id: window::Id, doomed: &Doomed) -> Element<'a, Message> {
+    let what = doomed.label();
     let dialog = container(
         column![
             text(format!("Delete {what} permanently?")).size(16),
