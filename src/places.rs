@@ -1,6 +1,4 @@
-#[cfg(not(windows))]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceIcon {
@@ -126,27 +124,46 @@ fn bookmarks_file() -> Option<PathBuf> {
 }
 
 pub fn load_bookmarks() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = Vec::new();
-    if let Some(f) = bookmarks_file()
-        && let Ok(s) = std::fs::read_to_string(f)
-    {
-        v.extend(
-            s.lines()
-                .filter(|l| !l.trim().is_empty())
-                .map(PathBuf::from),
-        );
-    }
-    v
+    bookmarks_file()
+        .and_then(|f| read_bookmarks(&f).ok())
+        .unwrap_or_default()
 }
 
-pub fn save_bookmarks(list: &[PathBuf]) {
-    let Some(f) = bookmarks_file() else { return };
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    let body: String = list.iter().map(|p| format!("{}\n", p.display())).collect();
-    let _ = std::fs::write(f, body);
+pub fn change_bookmarks(change: impl FnOnce(&mut Vec<PathBuf>)) -> Result<Vec<PathBuf>, String> {
+    let f = bookmarks_file().ok_or("No config folder")?;
+    change_file(&f, change).map_err(|e| format!("Bookmarks not saved: {e}"))
 }
+
+fn read_bookmarks(f: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let s = match std::fs::read_to_string(f) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        r => r?,
+    };
+    Ok(s.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(PathBuf::from)
+        .collect())
+}
+
+fn change_file(f: &Path, change: impl FnOnce(&mut Vec<PathBuf>)) -> std::io::Result<Vec<PathBuf>> {
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let mut list = read_bookmarks(f)?;
+    change(&mut list);
+    let body: String = list.iter().map(|p| format!("{}\n", p.display())).collect();
+    let real = std::fs::canonicalize(f).unwrap_or_else(|_| f.to_path_buf());
+    let tmp = real.with_extension(format!("new-{}", std::process::id()));
+    std::fs::write(&tmp, body)
+        .and_then(|_| std::fs::rename(&tmp, &real))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })?;
+    Ok(list)
+}
+
+#[cfg(test)]
+mod bookmark_tests;
 
 #[cfg(not(windows))]
 pub fn gtk_bookmarks() -> Vec<PathBuf> {

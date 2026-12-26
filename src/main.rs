@@ -968,6 +968,25 @@ impl App {
         Task::batch(ids.into_iter().map(|id| self.load(id)))
     }
 
+    fn bookmarks_changed(
+        &mut self,
+        id: window::Id,
+        r: Result<Vec<PathBuf>, String>,
+        done: String,
+    ) -> Task<Message> {
+        let status = match r {
+            Ok(list) => {
+                self.bookmarks = list;
+                (done, false)
+            }
+            Err(e) => (e, true),
+        };
+        if let Some(w) = self.windows.get_mut(&id) {
+            w.status = Some(status);
+        }
+        Task::none()
+    }
+
     fn title(&self, id: window::Id) -> String {
         match self.windows.get(&id) {
             Some(w) => format!("{} - Quay", display_name(&w.path)),
@@ -1757,20 +1776,17 @@ impl App {
             }
             Msg::AddBookmark(p) => {
                 w.menu = None;
-                if !self.bookmarks.contains(&p) {
-                    self.bookmarks.push(p.clone());
-                    places::save_bookmarks(&self.bookmarks);
-                }
-                if let Some(w) = self.windows.get_mut(&id) {
-                    w.status = Some((format!("Bookmarked {}", display_name(&p)), false));
-                }
-                Task::none()
+                let r = places::change_bookmarks(|list| {
+                    if !list.contains(&p) {
+                        list.push(p.clone());
+                    }
+                });
+                self.bookmarks_changed(id, r, format!("Bookmarked {}", display_name(&p)))
             }
             Msg::RemoveBookmark(p) => {
                 w.menu = None;
-                self.bookmarks.retain(|b| b != &p);
-                places::save_bookmarks(&self.bookmarks);
-                Task::none()
+                let r = places::change_bookmarks(|list| list.retain(|b| b != &p));
+                self.bookmarks_changed(id, r, format!("Removed bookmark {}", display_name(&p)))
             }
             Msg::Quick => {
                 w.menu = None;
