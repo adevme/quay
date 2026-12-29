@@ -435,21 +435,10 @@ impl Win {
         )
     }
 
-    fn grabs_item(&self, vi: usize, p: Point) -> bool {
-        let Some(&i) = self.visible.get(vi) else {
-            return false;
-        };
-        if !self.selected.contains(&self.entries[i].name) {
-            return false;
-        }
-        match self.view {
-            View::Grid => true,
-            View::List => {
-                let z = self.zoom;
-                let name_px = self.entries[i].name.chars().count() as f32 * 7.5 * z;
-                p.x < 10.0 + 24.0 * z + 12.0 + name_px + 10.0
-            }
-        }
+    fn grabs_item(&self, vi: usize) -> bool {
+        self.visible
+            .get(vi)
+            .is_some_and(|&i| self.selected.contains(&self.entries[i].name))
     }
 
     fn entry_at(&self, p: Point) -> Option<usize> {
@@ -519,7 +508,7 @@ impl Win {
             .drag
             .as_ref()
             .and_then(|d| d.item)
-            .is_some_and(|vi| self.grabs_item(vi, pressed));
+            .is_some_and(|vi| self.grabs_item(vi));
         let Some(d) = &mut self.drag else { return };
         if !d.active {
             d.start = pressed;
